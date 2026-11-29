@@ -81,18 +81,25 @@ class Project:
         self.backend = resolved.backend
         self.relocated = sz_backend.relocates(self.backend)
         self.start = resolved.start or resolved.root
+        #: The asset root a person named (`::ASSET_ROOT`, Open project, projects.yml): saved, and searched first.
+        self.asset_root_override = Path(asset_root).resolve() if asset_root else None
+        opened_from = None
         if asset_root is None and self.relocated and resolved.start is not None:
             # Records kept elsewhere describe the folder the viewer was pointed at.
-            asset_root = locations.asset_root_of(resolved.start)
+            opened_from = locations.asset_root_of(resolved.start)
         self.update_warning = locations.bring_up_to_date(self.backend) if update else None
         #: The project sdlc root: the directory holding `.szsdlc/` and the records.
         self.sdlc_root = resolved.root
         #: The local directory the sdlc backend reads and writes; the sdlc root is
         #: inside it, and two projects can share one (a clone, two subdirectories).
         self.sdlc_store_dir = Path(locations.sdlc_store_dir(self.backend)).resolve()
-        #: The project asset root: the code and other assets the project describes.
-        self.asset_root = Path(asset_root).resolve() if asset_root else None
-        self.roots = Roots(self.sdlc_root, self.asset_root)
+        #: Every project asset root, in the order documents are looked up in: the
+        #: one named, else the folder it was opened from, then every one szsdlc
+        #: has recorded for this project (WI-0073), each with whether it exists.
+        self.asset_roots = locations.asset_roots(self.sdlc_root, self.asset_root_override or opened_from)
+        #: The first project asset root that exists: the code and other assets the project describes.
+        self.asset_root = next((path for path, exists in self.asset_roots if exists), None)
+        self.roots = Roots(self.sdlc_root, [path for path, exists in self.asset_roots if exists])
         self.excludes = SKIP_DIRS | set(excludes)
         self.load_error: str | None = None
         self._lock = threading.RLock()
@@ -289,6 +296,7 @@ class Project:
             "sdlc_root": str(self.sdlc_root),
             "sdlc_store_dir": str(self.sdlc_store_dir),
             "asset_root": str(self.asset_root) if self.asset_root else None,
+            "asset_roots": [{"path": str(path), "exists": exists} for path, exists in self.asset_roots],
             "backend": {"kind": getattr(self.backend, "type", "workdir"), "summary": self.backend.summary(),
                         "relocated": self.relocated},
             "schema_source": "szsdlc", "szsdlc_version": szsdlc.__version__,
@@ -413,7 +421,8 @@ class Project:
                 if d.get("root") == "assets" and d.get("exists"):
                     docs.setdefault(f"assets:{d['path']}", self.doc("assets", d["path"]))
         info = {**self.info(), "readonly": True, "sdlc_root": self.sdlc_root.name, "sdlc_store_dir": self.sdlc_store_dir.name,
-                "asset_root": self.asset_root.name if self.asset_root else None}
+                "asset_root": self.asset_root.name if self.asset_root else None,
+                "asset_roots": [{"path": path.name, "exists": exists} for path, exists in self.asset_roots]}
         if not self.remote:  # a remote location is already fit to show; a local one is a path on this machine
             info["location"] = self.start.name
         return {"generated_at": _dt.date.today().isoformat(), "project": info, "schema": self.schema,

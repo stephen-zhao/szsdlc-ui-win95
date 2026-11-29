@@ -13,7 +13,8 @@ as they do for the CLI:
 
 - a **folder** resolves as the CLI resolves it (the project sdlc store it is
   inside, or the backend its settings select), then `ensure` materializes the
-  project sdlc store dir if it is not the folder itself;
+  project sdlc store dir if it is not the folder itself. Where that finds no
+  project, an asset root szsdlc has linked to one opens that one;
 - **anywhere else** is offered to szsdlc's backends; the one that claims it
   builds itself from its own settings, and `ensure` materializes it.
 
@@ -95,11 +96,21 @@ def _folder(text: str) -> Resolved:
         raise ProjectError(f"{text} is not a folder on this computer, nor a repository location "
                            "such as https://host/org/repo.git.")
     try:
-        backend = store_for(start) or sz_backend.resolve(start)
+        # As the CLI decides: inside a project sdlc store dir kept elsewhere the
+        # record answers, and everywhere else the settings do (`locate`), so a
+        # project nested inside another's asset root is its own.
+        backend = sz_backend.locate(start) or sz_backend.resolve(start)
         sz_backend.ensure(backend)  # creates or clones the project sdlc store dir; nothing for workdir
+        root = sdlc_root(backend) or _find_sdlc_root(start)
+        if root is None or not sz_config.config_path_for(Path(root)).is_file():
+            # Settings find no project here, but szsdlc may have linked this
+            # asset root to one (WI-0073): an asset root with no `.szsdlc/` above it.
+            linked = store_for(start)
+            if linked is not None:
+                sz_backend.ensure(linked)
+                backend, root = linked, sdlc_root(linked)
     except sz_errors.SzsdlcError as err:
         raise ProjectError(str(err)) from None
-    root = sdlc_root(backend) or _find_sdlc_root(start)
     if root is None or not sz_config.config_path_for(Path(root)).is_file():
         raise ProjectError(f"{start} is not a szsdlc project: no .szsdlc/config.yml in it or above it, "
                            "and its settings name no backend that keeps one elsewhere.")
@@ -176,6 +187,27 @@ def asset_root_of(start: Path) -> Path:
     """The project asset root `start` belongs to."""
     lookup = getattr(sz_backend, "project_asset_root", None) or sz_backend.project_directory
     return lookup(start)
+
+
+def asset_roots(sdlc_root: Path, first: Path | None = None) -> list[tuple[Path, bool]]:
+    """Every project asset root of the project at `sdlc_root`, as `(path, exists)`, in lookup order.
+
+    `first` (the one a person named, or the folder the project was opened
+    from) leads; then every asset root szsdlc has recorded for this project
+    sdlc root (`szsdlc.backend.project_sdlc_stores()`, WI-0063). The sdlc root
+    itself is left out: it is searched already, and it is the whole of a
+    `workdir` project's recorded asset root. One that is gone is kept, as
+    missing: shown, never searched.
+    """
+    sdlc_root = Path(sdlc_root).resolve()
+    recorded = next((store.asset_roots for store in sz_backend.project_sdlc_stores()
+                     if Path(store.project_sdlc_root).resolve() == sdlc_root), ())
+    found: list[tuple[Path, bool]] = []
+    for path in ([first] if first else []) + [Path(p) for p in recorded]:
+        path = Path(path).resolve()
+        if path != sdlc_root and all(path != seen for seen, _ in found):
+            found.append((path, path.is_dir()))
+    return found
 
 
 def _find_sdlc_root(start: Path) -> Path | None:
