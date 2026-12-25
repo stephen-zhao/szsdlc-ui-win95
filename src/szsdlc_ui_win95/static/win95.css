@@ -471,3 +471,11 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .editor-msg[hidden] { display: none; }
 .editor-msg .fix { color: var(--ink-dim); }
 .viewbar .tbtn.new { font-weight: bold; }
+
+/* Refine an idea (WI-0076) */
+.head-actions { display: flex; gap: 6px; align-items: flex-start; }
+.refine { display: grid; gap: 6px; padding: 8px 6px; }
+.refine .row > span { width: 48px; flex: none; }
+.refine .row > .field { flex: 1; }
+.refine-parent { display: grid; gap: 4px; }
+.refine-parent select { width: 100%; }

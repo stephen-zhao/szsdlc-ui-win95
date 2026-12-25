@@ -89,6 +89,8 @@
     send: (pid) => post(P(pid) + 'send', {}),
     // szsdlc capture: a thought into the intake type (named when there are several).
     capture: (pid, text, type) => post(P(pid) + 'capture', { text, type: type || null }),
+    // szsdlc refine, then link to a parent by the project's parent relation.
+    refine: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/refine', body),
   };
   function apiFor(pid) {
     if (SNAP) {
@@ -486,6 +488,7 @@
       { label: 'Show documents', action: show('documents') },
       { label: 'Show children', disabled: !(t.flags.can_parent || childrenOf(r.id).length), action: show('children') },
       '-',
+      ...(canRefine(r) ? [{ label: 'Refine…', title: 'Turn this into work', action: () => refineIdea(r, src) }, '-'] : []),
       { label: 'Copy ID', icon: 'copy', action: () => copyPlain(r.id, src) },
       { label: 'Copy link', action: () => copyPlain(linkTo(r.id), src) },
       '-',
@@ -939,6 +942,90 @@
       captureIdea(document.activeElement);
     }
   });
+
+  // ----------------------------------------------------------------- refine
+  // An idea into work, through szsdlc refine, then link to a parent by the
+  // project's parent relation. Offered for any type the schema marks intake,
+  // never one found by name; not for an abandoned idea (szsdlc refuses it).
+  const refineTypes = () => S.schema.types.filter((t) => !t.flags.intake);
+  function canRefine(r) {
+    const t = typeOf(r);
+    if (!canEdit() || !t.flags.intake || !refineTypes().length) return false;
+    return !t.workflow.statuses.find((s) => s.name === r.status)?.abandoned;
+  }
+  // The items the parent relation lets an entity of type `t` point at.
+  function parentChoices(t, self) {
+    const rel = S.schema.relations.find((x) => x.name === S.schema.parent_relation);
+    if (!rel || !t.relations_out.includes(rel.name)) return null;
+    if (rel.source_types.length && !rel.source_types.includes(t.prefix)) return null;
+    return S.rows.filter((r) => normId(r.id) !== normId(self) && (!rel.target_types.length || rel.target_types.includes(r.type)));
+  }
+  function refineIdea(r, src) {
+    if (!canRefine(r)) return null;
+    const pid = S.pid, ref = r.id;
+    const from = winOf(src) || explorerFor(src);
+    const types = refineTypes();
+    const first = types.find((t) => t.flags.actionable) || types[0];
+    // The precondition is the idea as it was when the dialog opened, so a change made since is refused.
+    const seen = S.api.entity(ref).then((d) => d?.hash);
+    const w = openWindow({ title: `Refine ${ref}`, dialog: true, width: 460 });
+    const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
+    const type = h('select', { class: 'field', id: uid() }, types.map((t) => h('option', { value: t.name, selected: t === first || null }, t.label)));
+    const title = h('input', { class: 'field', id: uid(), value: plain(r.title), 'aria-label': 'Title' });
+    const filter = h('input', { class: 'field', id: uid(), type: 'search', placeholder: 'Filter by ID or title', 'aria-label': 'Filter parents' });
+    const parent = h('select', { class: 'field', id: uid(), size: '6', 'aria-label': 'Parent' });
+    const parentRow = h('div', { class: 'refine-parent' },
+      h('label', { for: filter.id }, `${humanize(S.schema.parent_relation)} (optional):`), filter, parent);
+    function fill() {
+      const t = types.find((x) => x.name === type.value);
+      const choices = parentChoices(t, ref);
+      parentRow.hidden = !choices;
+      if (!choices) return;
+      const was = parent.value, q = filter.value.trim().toLowerCase();
+      const shown = choices.filter((c) => !q || c.id.toLowerCase().includes(q) || plain(c.title).toLowerCase().includes(q));
+      parent.replaceChildren(h('option', { value: '' }, 'None'),
+        ...shown.map((c) => h('option', { value: c.id }, `${c.id}  ${plain(c.title)}`)));
+      parent.value = shown.some((c) => c.id === was) ? was : '';
+    }
+    type.addEventListener('change', fill);
+    filter.addEventListener('input', fill);
+    const ok = h('button', { class: 'btn default', type: 'button', onclick: () => run() }, 'OK');
+    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel');
+    function show(problem, fix) {
+      msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
+      msg.hidden = false;
+    }
+    const busy = (on) => [type, title, filter, parent, ok, cancel].forEach((x) => { x.disabled = on; });
+    async function run() {
+      if (ok.disabled) return;
+      msg.hidden = true;
+      busy(true);
+      let out;
+      try {
+        const expect = await seen;
+        out = await hub.refine(pid, ref, { expect, into: type.value, title: title.value.trim() || null, parent: parentRow.hidden ? null : parent.value || null });
+      } catch (err) { busy(false); show(String(err.message || err), err.fix); return; }
+      w.close();
+      const id = out.result.id;
+      await reloadProject(pid, `${ref} refined into ${id}`, out.entity);
+      if (S.pid !== pid) return;
+      openItem(id, from?.explorer ? from.el : null);
+      if (out.link_refusal) {
+        messageBox({ kind: 'warn', title: `${id} has no ${humanize(S.schema.parent_relation).toLowerCase()}`,
+          text: [`${id} was made, but szsdlc refused the link: ${out.link_refusal.problem}`,
+            out.link_refusal.fix ? `Fix: ${out.link_refusal.fix}` : null].filter(Boolean) });
+      }
+    }
+    w.body.append(h('div', { class: 'refine' }, msg,
+      h('label', { class: 'row', for: type.id }, h('span', null, 'Type:'), type),
+      h('label', { class: 'row', for: title.id }, h('span', null, 'Title:'), title),
+      parentRow),
+    h('div', { class: 'row end' }, ok, cancel));
+    w.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target !== parent && e.target.tagName !== 'SELECT') { e.preventDefault(); run(); } });
+    fill();
+    type.focus();
+    return w;
+  }
 
   // -------------------------------------------------------------- markdown
   function slugger() {
@@ -1559,7 +1646,9 @@
       h('div', { class: 'grow', style: { minWidth: 0 } }, crumbs,
         h('h2', null, renderMarkdown(d.title, { root: 'sdlc', path: d.path }, { inline: true })),
         meta, workflowStrip(t, d.status)),
-      h('button', { class: 'btn', type: 'button', title: 'Open this item in a new Explorer window', onclick: () => openItem(row.id, null, { newWindow: true }) }, icon('newwin'), ' New window'));
+      h('div', { class: 'head-actions' },
+        canRefine(row) ? h('button', { class: 'btn', type: 'button', title: 'Turn this into work: szsdlc refine', onclick: (e) => refineIdea(row, e.currentTarget) }, 'Refine…') : null,
+        h('button', { class: 'btn', type: 'button', title: 'Open this item in a new Explorer window', onclick: () => openItem(row.id, null, { newWindow: true }) }, icon('newwin'), ' New window')));
   }
   function overviewTab(d, t, ctx) {
     const parentRel = S.schema.parent_relation;

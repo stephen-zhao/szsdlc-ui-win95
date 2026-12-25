@@ -89,6 +89,18 @@ class CaptureRequest(BaseModel):
     type: StrictStr | None = None
 
 
+class RefineRequest(BaseModel):
+    """An idea into a new entity, through `szsdlc refine`, then optionally `szsdlc link` to a parent."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    #: The type to refine into, by name, from the schema descriptor.
+    into: StrictStr
+    #: The new entity's title; szsdlc uses the idea's summary when absent.
+    title: StrictStr | None = None
+    #: An entity to link the new one to by the project's parent relation.
+    parent: StrictStr | None = None
+
+
 class Edit(BaseModel):
     """One change this viewer made since the last send."""
     at: str
@@ -118,6 +130,14 @@ class EditResponse(BaseModel):
     entity: dict
     changes: ChangesResponse
     findings: FindingCounts | None = None
+
+
+class RefineResponse(EditResponse):
+    """The post-state of a refine: `entity` is the new entity."""
+    #: The parent link's result, when one was asked for and made.
+    link: dict | None = None
+    #: szsdlc's refusal of the parent link, as data: the new entity stays.
+    link_refusal: dict | None = None
 
 
 class SendResponse(BaseModel):

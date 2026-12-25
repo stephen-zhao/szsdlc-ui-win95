@@ -345,3 +345,75 @@ def test_the_capture_route_keeps_the_guards_and_maps_refusals(served):
     status, _, body = call(served, "POST", path, {"text": "Served idea"}, auth)
     assert status == 200 and body["entity"]["id"] == body["result"]["id"]
     assert "/api/p/{pid}/capture" in call(served, "GET", "/api/openapi.json")[2]["paths"]
+
+
+# -- refine (WI-0076) -------------------------------------------------------------
+def test_refine_makes_an_entity_and_marks_the_idea(project):
+    svc = service_for(project)
+    out = svc.refine("proj", "IDEA-0001", into="work_item", title="Dark scheme", expect=expect(svc, "IDEA-0001"))
+    new = out["result"]["id"]
+    assert out["entity"]["id"] == new and out["entity"]["title"] == "Dark scheme"
+    assert out["result"]["source"] == "IDEA-0001" and out["link"] is None and out["link_refusal"] is None
+    assert svc.entity("proj", "IDEA-0001")["status"] == out["result"]["after"]
+    log = registry_project(svc).edits.log()
+    assert [(e.ref, e.op, e.summary) for e in log] == [("IDEA-0001", "refine", f"refined into {new}")]
+
+
+def test_refine_links_the_parent_by_the_projects_parent_relation(project):
+    svc = service_for(project)
+    out = svc.refine("proj", "IDEA-0001", into="work_item", parent="EPIC-0001", expect=expect(svc, "IDEA-0001"))
+    new = out["result"]["id"]
+    assert out["link"]["relation"] == "parent" and out["link"]["target"] == "EPIC-0001"
+    assert svc.entity("proj", new)["parent"] == "EPIC-0001"
+    log = registry_project(svc).edits.log()
+    assert [(e.ref, e.summary) for e in log][-1] == (new, "parent EPIC-0001")
+
+
+def test_a_refused_link_keeps_the_new_entity(project):
+    svc = service_for(project)
+    out = svc.refine("proj", "IDEA-0001", into="work_item", parent="REQ-0001", expect=expect(svc, "IDEA-0001"))
+    new = out["result"]["id"]
+    assert out["link"] is None and out["link_refusal"]["problem"]
+    assert svc.entity("proj", new)["parent"] is None  # made, not linked
+
+
+def test_refining_twice_makes_two_entities(project):
+    svc = service_for(project)
+    first = svc.refine("proj", "IDEA-0001", into="work_item", expect=expect(svc, "IDEA-0001"))["result"]["id"]
+    second = svc.refine("proj", "IDEA-0001", into="requirement", expect=expect(svc, "IDEA-0001"))["result"]["id"]
+    assert first != second and svc.entity("proj", second)["type"] == "REQ"
+
+
+def test_refine_is_refused_on_a_stale_hash_and_read_only(project):
+    svc = service_for(project)
+    seen = expect(svc, "IDEA-0001")
+    szsdlc(project, "tag", "IDEA-0001", "later")  # behind the page's back
+    with pytest.raises(Stale):
+        svc.refine("proj", "IDEA-0001", into="work_item", expect=seen)
+    with pytest.raises(Forbidden):
+        service_for(project, read_only=True).refine("proj", "IDEA-0001", into="work_item", expect=seen)
+
+
+def test_a_dropped_idea_is_szsdlcs_refusal(project):
+    svc = service_for(project)
+    szsdlc(project, "drop", "IDEA-0001", "--reason", "not now")
+    with pytest.raises((Rejected, Invalid)) as refused:
+        svc.refine("proj", "IDEA-0001", into="work_item", expect=expect(svc, "IDEA-0001"))
+    assert refused.value.refusal["class"] in {"refused", "bad_input"}
+
+
+def test_the_refine_route_keeps_the_guards_and_reports_both_results(served):
+    auth = {"X-Viewer-Token": token(served)}
+    path = "/api/p/proj/entities/IDEA-0001/refine"
+    seen = call(served, "GET", "/api/p/proj/entities/IDEA-0001", None, auth)[2]["hash"]
+    body = {"expect": seen, "into": "work_item", "parent": "EPIC-0001"}
+    assert call(served, "POST", path, body)[0] == 403  # no launch token
+    assert call(served, "POST", path, body, {**auth, "Origin": "http://evil.example"})[0] == 403
+    assert call(served, "POST", path, b"x" * 70000, auth)[0] == 413
+    assert call(served, "POST", "/api/p/nope/entities/IDEA-0001/refine", body, auth)[0] == 404
+    assert call(served, "POST", path, {"into": "work_item"}, auth)[0] == 400  # expect is required
+    assert call(served, "POST", path, {**body, "relation": "x"}, auth)[0] == 400  # the relation is not the caller's
+    assert call(served, "POST", path, {**body, "expect": "stale"}, auth)[0] == 409
+    status, _, out = call(served, "POST", path, body, auth)
+    assert status == 200 and out["entity"]["id"] == out["result"]["id"] and out["link"]["target"] == "EPIC-0001"
+    assert "/api/p/{pid}/entities/{ref}/refine" in call(served, "GET", "/api/openapi.json")[2]["paths"]
