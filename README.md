@@ -57,6 +57,17 @@ the command line, in the projects file, or with File → Open project…:
   `git@host:org/repo.git`, optionally `#branch`). It is cloned the first time,
   exactly as szsdlc's git backend clones it.
 
+**Asset roots are filled in for you.** szsdlc records every project asset
+root that has used a project, so a project opened by URL, or from its project
+sdlc store dir, finds its asset roots without being told. A project can have
+several (one tracker shared by two repositories): About and My Projects list
+them all, one that no longer exists is shown as missing, and a document
+outside the project sdlc root is found in whichever asset root holds it (the
+first, for a path several hold). `LOCATION::ASSET_ROOT` and the Open project
+field still name one szsdlc has not seen yet; it is searched first, and it is
+the only one `--projects-file` saves. Opening the viewer from inside an asset
+root szsdlc has linked opens its project, even with no `.szsdlc/` above it.
+
 A document is labelled by the root it comes from: **SDLC** (the project sdlc
 root, with the records) or **Assets** (a project asset root). These are the
 words of szsdlc's glossary.

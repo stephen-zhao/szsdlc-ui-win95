@@ -1,13 +1,12 @@
 """The projects one viewer serves.
 
-A project is one project sdlc root, plus an optional asset root, keyed by a stable, URL-safe
+A project is one project sdlc root, plus its project asset roots, keyed by a stable, URL-safe
 id derived from its name. Selecting a project belongs to the interface: every
 operation underneath acts on exactly one project and never learns others exist.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 import threading
@@ -74,6 +73,8 @@ class Registry:
             "sdlc_root": project.sdlc_root.name if public else info["sdlc_root"],
             "sdlc_store_dir": project.sdlc_store_dir.name if public else info["sdlc_store_dir"],
             "asset_root": (project.asset_root.name if project.asset_root else None) if public else info["asset_root"],
+            "asset_roots": [{"path": path.name if public else str(path), "exists": exists}
+                            for path, exists in project.asset_roots],
             "backend": info["backend"], "schema_source": info["schema_source"], "szsdlc_version": info["szsdlc_version"],
             "entity_count": info["entity_count"], "type_count": len(project.schema["types"]),
             "unparseable": len(info["unparseable"]), "load_error": info["load_error"],
@@ -86,19 +87,18 @@ class Registry:
 
     # -- where projects come from -------------------------------------------
     def add_registered(self) -> None:
-        """Every project sdlc store szsdlc has recorded (its stores file)."""
-        # Private in szsdlc today; WI-0063 makes a public listing of them.
-        stores_path = getattr(sz_backend, "_project_sdlc_stores_path", None) or sz_backend._registry_path
-        try:
-            path = stores_path()
-            stores = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-        except (OSError, ValueError):
-            stores = {}
-        for store in stores:
+        """Every project sdlc store szsdlc has recorded, through its public listing (WI-0063).
+
+        A store szsdlc reports as gone is skipped quietly: it waits for
+        `szsdlc backend prune`, not for the viewer.
+        """
+        for store in sz_backend.project_sdlc_stores():
+            if not store.exists:
+                continue
             try:
-                self.add(store)
+                self.add(store.project_sdlc_root)
             except ProjectError as err:
-                print(f"  skipped recorded project sdlc store {store}: {err}", file=sys.stderr)
+                print(f"  skipped recorded project sdlc store {store.project_sdlc_root}: {err}", file=sys.stderr)
 
     def load(self) -> None:
         if not self.projects_file or not self.projects_file.is_file():
@@ -117,7 +117,9 @@ class Registry:
         if not self.projects_file:
             return
         # A remote project is saved by its location, so it reopens on a machine that never cloned it.
-        rows = [{"location": p.location if p.remote else str(p.start), **({"asset_root": str(p.asset_root)} if p.asset_root else {})}
+        # Only an asset root a person named is saved: recorded ones are read from szsdlc each time.
+        rows = [{"location": p.location if p.remote else str(p.start),
+                 **({"asset_root": str(p.asset_root_override)} if p.asset_root_override else {})}
                 for p in self.projects.values()]
         self.projects_file.parent.mkdir(parents=True, exist_ok=True)
         self.projects_file.write_text(yaml.safe_dump(rows, sort_keys=False), encoding="utf-8")

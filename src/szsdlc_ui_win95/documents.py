@@ -1,6 +1,6 @@
 """Supporting documents: finding the ones an item mentions, and reading them safely.
 
-Two roots exist, named as szsdlc's glossary names them. The **project sdlc root**
+Two kinds of root exist, named as szsdlc's glossary names them. The **project sdlc root**
 (root id `sdlc`) holds the project's `.szsdlc/` and its records. A **project
 asset root** (root id `assets`) holds the code and other assets the project
 describes: the same directory for a `workdir` project, and the directory the
@@ -80,31 +80,71 @@ def normalize_root(root: str) -> str:
 
 
 class Roots:
-    """The two places a document can live, and safe access to both."""
+    """The places a document can live, and safe access to them.
 
-    def __init__(self, sdlc_root: Path, asset_root: Path | None):
+    One project sdlc root, and any number of project asset roots, all under the
+    one root id `assets` (WI-0073): a document is found in the first asset root
+    that holds it, in the order given, and the result names which one did.
+    """
+
+    def __init__(self, sdlc_root: Path, asset_roots):
         self.sdlc_root = sdlc_root
-        self.asset_root = asset_root
+        if isinstance(asset_roots, (str, Path)):
+            asset_roots = [asset_roots]
+        self.asset_roots = [Path(a) for a in (asset_roots or [])]
+
+    @property
+    def asset_root(self) -> Path | None:
+        """The first asset root, or None."""
+        return self.asset_roots[0] if self.asset_roots else None
+
+    def bases(self, root: str) -> list[Path]:
+        """The directories a root id names, in lookup order."""
+        root = normalize_root(root)
+        return [self.sdlc_root] if root == "sdlc" else list(self.asset_roots) if root == "assets" else []
 
     def base(self, root: str) -> Path | None:
-        return {"sdlc": self.sdlc_root, "assets": self.asset_root}.get(normalize_root(root))
+        bases = self.bases(root)
+        return bases[0] if bases else None
 
-    def safe_path(self, root: str, rel: str) -> Path | None:
-        """The file `rel` names under `root`, or None if it escapes, is in .git, or the root is unset."""
-        base = self.base(root)
-        if base is None or not rel or rel.startswith("..") or "\x00" in rel:
+    @staticmethod
+    def _inside(base: Path, rel: str) -> Path | None:
+        if not rel or rel.startswith("..") or "\x00" in rel:
             return None
         p = (base / rel).resolve()
         try:
-            inside = p.relative_to(base)
+            inside = p.relative_to(base.resolve())
         except ValueError:
             return None
         if ".git" in inside.parts:
             return None
         return p
 
+    def locate(self, root: str, rel: str) -> tuple[Path, Path] | None:
+        """`(base, file)` for the first base of `root` holding `rel` as a file, contained to that base."""
+        for base in self.bases(root):
+            p = self._inside(base, rel)
+            if p is not None and p.is_file():
+                return base, p
+        return None
+
+    def safe_path(self, root: str, rel: str) -> Path | None:
+        """The file `rel` names under `root`, or None if it escapes, is in .git, or the root is unset.
+
+        With several asset roots, the first that holds it; else where it would be in the first.
+        """
+        found = self.locate(root, rel)
+        if found:
+            return found[1]
+        base = self.base(root)
+        return self._inside(base, rel) if base is not None else None
+
+    def _which(self, base: Path) -> dict:
+        """Which asset root held a document, when there is more than one to tell apart."""
+        return {"asset_root": base.name} if len(self.asset_roots) > 1 and base in self.asset_roots else {}
+
     def resolve(self, ref: str, mentioned_in: str | None) -> dict:
-        """Where a reference lands: next to its mention, then the sdlc root, then the asset root."""
+        """Where a reference lands: next to its mention, then the sdlc root, then each asset root in order."""
         # A link relative to its file means the same path under either root:
         # for a workdir project the two are one directory, and when the records
         # are kept elsewhere the asset root mirrors the paths documents were
@@ -114,28 +154,31 @@ class Roots:
             paths.append(posixpath.normpath(posixpath.join(posixpath.dirname(mentioned_in), ref)))
         paths.append(posixpath.normpath(ref.lstrip("/")))
         paths = list(dict.fromkeys(paths))
-        roots = ["sdlc"] + (["assets"] if self.asset_root else [])
+        roots = ["sdlc"] + (["assets"] if self.asset_roots else [])
         for root in roots:
             for path in paths:
-                p = self.safe_path(root, path)
-                if p and p.is_file():
-                    return {"root": root, "path": path, "exists": True, "size": p.stat().st_size}
-        return {"root": "assets" if self.asset_root else "assets?", "path": paths[0], "exists": False}
+                found = self.locate(root, path)
+                if found:
+                    base, p = found
+                    return {"root": root, "path": path, "exists": True, "size": p.stat().st_size, **self._which(base)}
+        return {"root": "assets" if self.asset_roots else "assets?", "path": paths[0], "exists": False}
 
     def read(self, root: str, rel: str, fallback: bool = False) -> dict:
         """One document as the API returns it. Front matter is split out; `raw` is the whole file."""
         root = normalize_root(root)
         rel = posixpath.normpath(str(rel).lstrip("/"))
-        p = self.safe_path(root, rel)
-        if (p is None or not p.is_file()) and fallback and root == "sdlc" and self.asset_root:
-            root, p = "assets", self.safe_path("assets", rel)
-        if p is None or not p.is_file():
-            return {"root": root, "path": rel, "exists": False, "asset_root": bool(self.asset_root)}
+        found = self.locate(root, rel)
+        if found is None and fallback and root == "sdlc" and self.asset_roots:
+            root, found = "assets", self.locate("assets", rel)
+        if found is None:
+            return {"root": root, "path": rel, "exists": False, "asset_root": bool(self.asset_roots)}
+        base, p = found
+        which = self._which(base)
         raw = p.read_bytes()
         if b"\x00" in raw[:4096] or len(raw) > MAX_TEXT_BYTES:
-            return {"root": root, "path": rel, "exists": True, "kind": "binary", "size": len(raw)}
+            return {"root": root, "path": rel, "exists": True, "kind": "binary", "size": len(raw), **which}
         text = raw.decode("utf-8", errors="replace")
         markdown = p.suffix.lower() in (".md", ".markdown")
         front, body = split_frontmatter(text) if markdown else (None, text)
         return jsonify({"root": root, "path": rel, "exists": True, "kind": "markdown" if markdown else "text",
-                        "size": len(raw), "frontmatter": front, "text": body, "raw": text})
+                        "size": len(raw), "frontmatter": front, "text": body, "raw": text, **which})

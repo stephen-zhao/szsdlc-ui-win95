@@ -1915,7 +1915,7 @@
     if (w.reused) { if (mode) w.setDocMode?.(mode); return w; }
     const lead = d.entity ? h('p', null, h('button', { class: 'btn', type: 'button', onclick: () => openItem(d.entity) }, icon(typeIcon(typeOf(S.byKey.get(normId(d.entity))))), ` Open ${d.entity}`)) : null;
     w.body.append(
-      h('div', { class: 'addr' }, h('span', null, 'Address'), h('div', { class: 'field' }, h('span', { class: 'badge' + (out ? ' out' : ''), title: WHERE_TIP[out ? 'assets' : 'sdlc'] }, out ? 'Assets' : 'SDLC'), `${d.root}:/${d.path}`)),
+      h('div', { class: 'addr' }, h('span', null, 'Address'), h('div', { class: 'field' }, h('span', { class: 'badge' + (out ? ' out' : ''), title: WHERE_TIP[out ? 'assets' : 'sdlc'] }, out ? 'Assets' : 'SDLC'), `${d.root}:/${d.path}`, d.asset_root ? h('span', { class: 'muted' }, `  in ${d.asset_root}`) : null)),
       w.docBlock = d.kind === 'markdown'
         ? docBlock({ text: d.text, raw: d.raw, ctx: { root: d.root, path: d.path }, front: d.frontmatter, lead, mode })
         : docBlock({ text: '```\n' + (d.text || '') + '\n```', raw: d.raw ?? d.text, ctx: { root: d.root, path: d.path }, mode }));
@@ -2150,6 +2150,10 @@
       h('input', { type: 'radio', name: 'szv-theme', id: 'szv-theme-' + v, value: v, checked: v === cur || null, onchange: () => { store.set('theme', v); applyTheme(v); } }), label))),
     h('div', { class: 'row end' }, h('button', { class: 'btn default', type: 'button', onclick: () => w.close() }, 'OK')));
   }
+  // Every project asset root szsdlc recorded, with the one named first (WI-0073); older payloads carry one.
+  function assetRootsOf(p) {
+    return p.asset_roots || (p.asset_root ? [{ path: p.asset_root, exists: true }] : []);
+  }
   function openAbout() {
     const p = S.project;
     messageBox({ title: 'About szsdlc Viewer', kind: 'info', text: [
@@ -2158,7 +2162,8 @@
         h('dt', null, 'Project:'), h('dd', null, `${p.name} (${S.pid}), one of ${PROJECTS.length} open`),
         h('dt', null, 'SDLC root:'), h('dd', null, p.sdlc_root),
         p.sdlc_store_dir && p.sdlc_store_dir !== p.sdlc_root ? [h('dt', null, 'SDLC store dir:'), h('dd', null, p.sdlc_store_dir)] : null,
-        h('dt', null, 'Asset root:'), h('dd', null, p.asset_root || '(none)'),
+        h('dt', null, assetRootsOf(p).length > 1 ? 'Asset roots:' : 'Asset root:'),
+        h('dd', null, assetRootsOf(p).length ? assetRootsOf(p).map((a) => h('div', null, a.path, a.exists ? null : h('span', { class: 'muted' }, ' (missing)'))) : '(none)'),
         h('dt', null, 'Backend:'), h('dd', null, `${p.backend.kind} (${p.backend.source})`),
         h('dt', null, 'Schema:'), h('dd', null, schemaFromConfig() ? `read by szsdlc ${S.schema.szsdlc_version || ''}` : 'inferred from the project’s files'),
         h('dt', null, 'Items:'), h('dd', null, `${S.rows.length} across ${S.schema.types.length} types`),
@@ -2487,7 +2492,7 @@
         { key: 'entity_count', label: 'Items' }, { key: 'type_count', label: 'Types' },
         { key: 'backend', label: 'Backend', get: (p) => p.backend.kind },
         { key: 'schema_source', label: 'Schema', get: (p) => p.schema_source === 'inferred' ? 'inferred' : 'szsdlc config' },
-        { key: 'location', label: 'Location', get: (p) => p.location || p.sdlc_root }, { key: 'asset_root', label: 'Asset root', get: (p) => p.asset_root || '' },
+        { key: 'location', label: 'Location', get: (p) => p.location || p.sdlc_root }, { key: 'asset_root', label: 'Asset roots', get: (p) => assetRootsOf(p).map((a) => a.exists ? a.path : `${a.path} (missing)`).join(', ') },
       ],
       onOpen: (p) => switchProject(p.id),
     }));
