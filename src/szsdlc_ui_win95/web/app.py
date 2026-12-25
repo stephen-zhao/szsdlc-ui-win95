@@ -12,12 +12,12 @@ from fastapi import Depends, FastAPI, Request
 from .. import __version__
 from ..services import ServiceError, ViewerService
 from .asgi import Harden
-from .map_requests import (body_schema, capture_args, open_project_args, query, refresh_args, set_args, tag_args,
-                           write_guard)
+from .map_requests import (body_schema, capture_args, open_project_args, query, refine_args, refresh_args, set_args,
+                           tag_args, write_guard)
 from .map_responses import Refused, problem, refusal, send, send_json
 from .wire_model import (CaptureRequest, ChangesResponse, EditResponse, FindingsResponse, ListProjectsResponse, MetaResponse,
-                         OpenProjectRequest, OpenProjectResponse, RefreshRequest, RefreshResponse, SendResponse,
-                         SetRequest, TagRequest)
+                         OpenProjectRequest, OpenProjectResponse, RefineRequest, RefineResponse, RefreshRequest,
+                         RefreshResponse, SendResponse, SetRequest, TagRequest)
 
 STATIC = Path(str(resources.files("szsdlc_ui_win95") / "static")).resolve()
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
@@ -136,6 +136,13 @@ def create_app(service: ViewerService, *, allowed_hosts: frozenset[str], token: 
         service.ensure_can_edit()
         service.known(pid)
         return send_json(service.capture(pid, **capture_args(body)))
+
+    @app.post("/api/p/{pid}/entities/{ref}/refine", response_model=RefineResponse,
+              openapi_extra=body_schema(RefineRequest))
+    def refine(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.refine(pid, ref, **refine_args(body)))
 
     @app.post("/api/p/{pid}/send", response_model=SendResponse)
     def send_changes(pid: str, body: dict = Depends(write_body)):

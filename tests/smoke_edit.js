@@ -134,6 +134,21 @@ const { chromium } = require('playwright');
     await page.click('.menu button[data-label="Send changes"]');
     await page.waitForSelector('#tray-unsent', { state: 'hidden' });
   });
+  await step('Refine… turns an idea into work with a parent', async () => {
+    const idea = (await (await fetch(`${base}api/p/${pid}/entities`)).json()).find((r) => r.title === 'From the Inbox toolbar');
+    await page.evaluate(([p, id]) => { location.hash = `#${p}--${id}`; }, [pid, idea.id]);
+    await page.click(`${W} .item-page .head-actions button:has-text("Refine…")`);
+    const dlg = '.window.active:has(.refine)';
+    await page.waitForSelector(`${dlg} .refine-parent:not([hidden])`);
+    await page.fill(`${dlg} .refine-parent input`, 'EPIC-0001');
+    await page.selectOption(`${dlg} .refine-parent select`, 'EPIC-0001');
+    await page.click(`${dlg} button:has-text("OK")`);
+    await page.waitForSelector('.refine', { state: 'detached' });
+    await page.waitForSelector(`${W} .item-page .crumbs:has-text("EPIC-0001")`);  // the new entity, under its parent
+    await page.click('#tray-unsent');
+    await page.waitForSelector(`.menu button[data-label="${idea.id}: refined into"], .menu button[data-label^="${idea.id}: refined into"]`);
+    await page.keyboard.press('Escape');
+  });
   await step('findings open from the File menu', async () => {
     await page.click(`${W} .menubar button:has-text("File")`);
     await page.click('.menu button:has-text("Findings…")');

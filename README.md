@@ -93,6 +93,11 @@ writes to a project.
   captures into the type the project marks `intake` (asking which when there
   are several), keeps a draft per tab across a reload, and asks before
   discarding text.
+- **Refine:** **Refine…** on an idea's page, or on its right-click menu,
+  turns it into work: pick the type, edit the title, and optionally choose a
+  parent. szsdlc makes the new item, marks the idea refined, and links the
+  parent. If it refuses the link, the new item stays and the refusal says
+  how to fix it. A dropped idea offers no Refine….
 
 Every edit is one of szsdlc's own operations, so a gate refuses exactly as the
 CLI would, with its remedy, and nothing is written. Each edit names the version

@@ -114,6 +114,21 @@ class Edits:
         self._record(result.id, "capture", describe_capture(text))
         return result
 
+    def refine(self, ref: str, into: str, title: str | None = None, *, expect: str) -> Any:
+        """`szsdlc refine`: an idea into a new entity of type `into`; the idea is marked completed."""
+        result = self._mutate("refine", {"ref": ref, "into": into, "title": title, "expect": expect})
+        self._record(result.source, "refine", f"refined into {result.id}")
+        return result
+
+    def link(self, ref: str, relation: str, target: str) -> Any:
+        """`szsdlc link`: one relation from `ref` to `target`.
+
+        No `expect`: used right after the entity was made, by this same request.
+        """
+        result = self._mutate("link", {"ref": ref, "relation": relation, "target": target})
+        self._record(result.id, "link", f"{relation} {result.target}")
+        return result
+
     def _mutate(self, op: str, params: dict) -> Any:
         with self.project.lock:
             try:

@@ -164,6 +164,28 @@ class ViewerService:
         result = _through_szsdlc(lambda: project.edits.capture(text, type_name))
         return self._after_edit(project, result)
 
+    def refine(self, pid: str, ref: str, *, into: str, expect: str, title: str | None = None,
+               parent: str | None = None) -> dict:
+        """Refine an idea through `szsdlc refine`, then link the new entity to `parent`.
+
+        The relation is the project's own parent relation, never the caller's.
+        A refused link does not undo the refine: it comes back as
+        `link_refusal`, next to the new entity.
+        """
+        project = self._editable(pid)
+        made = _through_szsdlc(lambda: project.edits.refine(ref, into, title or None, expect=expect))
+        linked = refused = None
+        if parent:
+            relation = project.schema["parent_relation"]
+            try:
+                linked = project.edits.link(made.id, relation, parent)
+            except sz_errors.SzsdlcError as err:
+                refused = sz_ops.refusal_to_data(err)
+        out = self._after_edit(project, made)
+        out["link"] = linked.to_dict() if linked else None
+        out["link_refusal"] = refused
+        return out
+
     def send(self, pid: str) -> dict:
         """Send unsent changes, once, through `szsdlc sync`: one record for all of them."""
         project = self._editable(pid)
