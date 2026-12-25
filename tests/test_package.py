@@ -27,4 +27,5 @@ def test_wheel_carries_the_frontend_and_the_version(tmp_path):
     names = set(zipfile.ZipFile(wheels[0]).namelist())
     missing = [f for f in REQUIRED if f"szsdlc_ui_win95/{f}" not in names]
     assert not missing, f"wheel is missing {missing}"
+    assert "agent_gateway/__init__.py" in names, "wheel is missing the agent_gateway package"
     assert not any(n.startswith("tests/") for n in names)

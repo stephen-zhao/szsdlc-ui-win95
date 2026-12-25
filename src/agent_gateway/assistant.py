@@ -1,0 +1,171 @@
+"""One turn of an agent that may only propose: Claude Code, on this machine, through the Agent SDK.
+
+The session is locked down, whatever the user has installed:
+
+- no built-in tools (`tools=[]`): no shell, no file reads, no edits;
+- none of the user's settings, plugins, hooks or MCP servers
+  (`setting_sources=[]`, `plugins=[]`, `strict_mcp_config=True`), so a plugin's
+  turn-end hook (szsdlc's sync, say) can never fire from here;
+- `can_use_tool` is the one gate: it allows the turn's proposal tools and
+  refuses anything else that asks. (Listing them in `allowed_tools` too would
+  approve them before the callback is consulted, so they are not listed.)
+
+A proposal tool validates its input against its JSON Schema. A valid call is
+recorded and answered "recorded"; an invalid one is answered with what is
+wrong, so the agent can correct it within the same turn. Nothing runs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from jsonschema import Draft202012Validator
+
+SERVER = "propose"
+RECORDED = "Recorded. A person will review this proposal before anything changes."
+
+
+@dataclass(frozen=True)
+class ProposalTool:
+    """A tool the agent calls to propose something: a name, what it is for, and its input's JSON Schema."""
+
+    name: str
+    description: str
+    schema: dict[str, Any]
+
+    @property
+    def qualified(self) -> str:
+        """The name Claude Code knows it by."""
+        return f"mcp__{SERVER}__{self.name}"
+
+
+@dataclass(frozen=True)
+class Call:
+    """One valid call of a proposal tool."""
+
+    tool: str
+    input: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Turn:
+    """What one turn produced: the session to reply in, the agent's text, and its valid proposals."""
+
+    session: str
+    text: str
+    calls: list[Call] = field(default_factory=list)
+    is_error: bool = False
+
+
+class AssistantError(Exception):
+    """The turn could not run: Claude Code is missing, not signed in, or failed."""
+
+
+def validation_errors(schema: dict[str, Any], value: Any) -> list[str]:
+    """Every way `value` breaks `schema`, as short lines, in a stable order."""
+    errors = sorted(Draft202012Validator(schema).iter_errors(value), key=lambda e: list(e.absolute_path))
+    return [f"{'/'.join(str(p) for p in e.absolute_path) or '(input)'}: {e.message}" for e in errors]
+
+
+class Recorder:
+    """The handlers behind a turn's proposal tools, and the calls they accepted."""
+
+    def __init__(self, tools: Sequence[ProposalTool]):
+        self.tools = list(tools)
+        self.calls: list[Call] = []
+
+    def handler(self, tool: ProposalTool) -> Callable[[dict[str, Any]], Any]:
+        async def handle(args: dict[str, Any]) -> dict[str, Any]:
+            problems = validation_errors(tool.schema, args)
+            if problems:
+                text = "Not recorded; fix these and call again:\n" + "\n".join(problems)
+                return {"content": [{"type": "text", "text": text}], "is_error": True}
+            self.calls.append(Call(tool.name, args))
+            return {"content": [{"type": "text", "text": RECORDED}]}
+        return handle
+
+
+class Assistant:
+    """Runs turns of a locked-down Claude Code session.
+
+    `cli_path` names the `claude` binary (default: the one the SDK finds).
+    `client_factory` builds the SDK client from options; tests replace it.
+    """
+
+    def __init__(self, *, cli_path: str | None = None, model: str | None = None, max_turns: int = 6,
+                 cwd: str | None = None, client_factory: Callable[[Any], Any] | None = None):
+        self.cli_path = cli_path
+        self.model = model
+        self.max_turns = max_turns
+        self.cwd = cwd
+        self._client_factory = client_factory
+
+    def options(self, instructions: str, recorder: Recorder, session: str | None = None) -> Any:
+        """The SDK options for one turn: the lockdown, the proposal tools, and `resume` for a reply."""
+        from claude_agent_sdk import (ClaudeAgentOptions, PermissionResultAllow, PermissionResultDeny, SdkMcpTool,
+                                      create_sdk_mcp_server)
+
+        tools = [SdkMcpTool(name=t.name, description=t.description, input_schema=t.schema, handler=recorder.handler(t))
+                 for t in recorder.tools]
+        allowed = [t.qualified for t in recorder.tools]
+
+        async def can_use_tool(name: str, _input: dict[str, Any], _context: Any) -> Any:
+            if name in allowed:
+                return PermissionResultAllow()
+            return PermissionResultDeny(message=f"{name} is not available here: only propose.")
+
+        return ClaudeAgentOptions(
+            system_prompt=instructions,
+            tools=[],
+            can_use_tool=can_use_tool,
+            mcp_servers={SERVER: create_sdk_mcp_server(name=SERVER, tools=tools)},
+            strict_mcp_config=True,
+            setting_sources=[],
+            plugins=[],
+            max_turns=self.max_turns,
+            model=self.model,
+            cli_path=self.cli_path,
+            cwd=self.cwd,
+            resume=session,
+        )
+
+    async def aturn(self, instructions: str, message: str, tools: Sequence[ProposalTool],
+                    session: str | None = None) -> Turn:
+        """One turn: send `message`, and gather the text and the valid proposals until the result."""
+        from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage, TextBlock
+
+        recorder = Recorder(tools)
+        options = self.options(instructions, recorder, session)
+        client = (self._client_factory or ClaudeSDKClient)(options)
+        texts: list[str] = []
+        result: Any = None
+        try:
+            await client.connect()
+            await client.query(message)
+            async for msg in client.receive_response():
+                if isinstance(msg, AssistantMessage):
+                    texts += [b.text for b in msg.content if isinstance(b, TextBlock)]
+                elif isinstance(msg, ResultMessage):
+                    result = msg
+        except AssistantError:
+            raise
+        except Exception as exc:  # the SDK's own errors: CLI not found, process failed, bad JSON
+            raise AssistantError(f"{type(exc).__name__}: {exc}") from exc
+        finally:
+            try:
+                await client.disconnect()
+            except Exception:  # noqa: BLE001 - closing must not hide the turn's own outcome
+                pass
+        if result is None:
+            raise AssistantError("The turn ended without a result.")
+        return Turn(session=result.session_id, text="\n\n".join(t for t in texts if t.strip()),
+                    calls=recorder.calls, is_error=bool(result.is_error))
+
+    def turn(self, instructions: str, message: str, tools: Sequence[ProposalTool],
+             session: str | None = None) -> Turn:
+        """`aturn`, for synchronous callers (a service running in a worker thread)."""
+        return asyncio.run(self.aturn(instructions, message, tools, session))
+

@@ -1,0 +1,86 @@
+"""agent_gateway.Assistant against a stand-in `claude` that speaks stream-json (WI-0088).
+
+The Agent SDK runs as it would against Claude Code: a real subprocess, the real
+control protocol, the real in-process MCP bridge for the proposal tool. Only
+the model is missing. This proves the wiring with no model and no key.
+"""
+
+from __future__ import annotations
+
+import json
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("claude_agent_sdk")
+
+from agent_gateway import Assistant, Call, ProposalTool  # noqa: E402
+
+STUB = Path(__file__).with_name("stub_claude.py")
+SCHEMA = {"type": "object", "required": ["title"], "additionalProperties": False,
+          "properties": {"title": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}}
+TOOL = ProposalTool("propose_items", "Propose the items.", SCHEMA)
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """An executable `claude` that runs the stub, and the path of the log it writes."""
+    exe = tmp_path / "claude"
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{STUB}" "$@"\n', encoding="utf-8")
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    log = tmp_path / "stub.json"
+    monkeypatch.setenv("STUB_LOG", str(log))
+    return exe, log
+
+
+def test_a_turn_runs_end_to_end_through_the_sdk(claude):
+    exe, log = claude
+    turn = Assistant(cli_path=str(exe)).turn("Be brief.", "Refine IDEA-0001", [TOOL])
+
+    assert turn.session == "stub-session-1"
+    assert turn.text == "Proposed: Refine with an agent"
+    assert turn.calls == [Call("propose_items", {"title": "Refine with an agent"})], "only the valid call is recorded"
+    assert not turn.is_error
+
+    seen = json.loads(log.read_text(encoding="utf-8"))
+    assert seen["user"] == "Refine IDEA-0001"
+    assert [t["name"] for t in seen["tools"]["response"]["mcp_response"]["result"]["tools"]] == ["propose_items"]
+    calls = [a["response"]["mcp_response"]["result"] for a in seen["answers"]
+             if a["response"].get("mcp_response", {}).get("id") in (3, 4)]
+    assert calls[0]["isError"] is True and "'title' is a required property" in calls[0]["content"][0]["text"]
+    assert not calls[1].get("isError")
+    permission = [a["response"] for a in seen["answers"] if "behavior" in a.get("response", {})]
+    assert permission and permission[0]["behavior"] == "deny", "Bash is refused over the wire"
+
+
+def test_the_lockdown_reaches_the_command_line(claude):
+    exe, log = claude
+    Assistant(cli_path=str(exe)).turn("Be brief.", "x", [TOOL])
+    argv = json.loads(log.read_text(encoding="utf-8"))["argv"]
+
+    def value(flag):
+        """The SDK passes most flags as --flag=value, a few as two arguments."""
+        for i, a in enumerate(argv):
+            if a.startswith(flag + "="):
+                return a.split("=", 1)[1]
+            if a == flag:
+                return argv[i + 1]
+        return None
+
+    assert value("--tools") == "", "no built-in tools"
+    assert value("--setting-sources") == "", "none of the user's settings, hooks or plugins"
+    assert "--strict-mcp-config" in argv, "none of the user's MCP servers"
+    assert json.loads(value("--mcp-config")) == {"mcpServers": {"propose": {"type": "sdk", "name": "propose"}}}
+    assert value("--allowedTools") is None, "can_use_tool is the one gate"
+    assert value("--permission-prompt-tool") == "stdio"
+    assert value("--resume") is None
+
+
+def test_a_reply_resumes_the_session(claude):
+    exe, log = claude
+    turn = Assistant(cli_path=str(exe)).turn("Be brief.", "Shorter title", [TOOL], session="stub-session-1")
+    argv = json.loads(log.read_text(encoding="utf-8"))["argv"]
+    assert "--resume=stub-session-1" in argv or argv[argv.index("--resume") + 1] == "stub-session-1"
+    assert turn.calls == [Call("propose_items", {"title": "Retitled after the reply"})]

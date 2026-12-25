@@ -79,14 +79,25 @@ def test_only_the_web_layer_imports_a_web_framework():
         assert not leaked, f"{path.relative_to(PACKAGE)} imports {sorted(leaked)}"
 
 
+def test_only_the_composition_root_imports_the_agent_gateway():
+    """The services define the protocol they need; server and cli wire agent_gateway into it."""
+    for path in PACKAGE.rglob("*.py"):
+        if layer(path) == "outer":
+            continue
+        leaked = {n for n in imports(path) if n.split(".")[0] == "agent_gateway"}
+        assert not leaked, f"{path.relative_to(PACKAGE)} imports {sorted(leaked)}"
+
+
 def test_the_checks_see_a_violation(tmp_path, monkeypatch):
     """A services module importing FastAPI, or the web layer, is caught."""
     bad = PACKAGE / "services" / "_layer_probe.py"
-    bad.write_text("from fastapi import FastAPI\nfrom ..web import app\n", encoding="utf-8")
+    bad.write_text("from fastapi import FastAPI\nfrom ..web import app\nimport agent_gateway\n", encoding="utf-8")
     try:
         with pytest.raises(AssertionError, match="web"):
             test_each_layer_imports_only_layers_inside_it()
         with pytest.raises(AssertionError, match="fastapi"):
             test_only_the_web_layer_imports_a_web_framework()
+        with pytest.raises(AssertionError, match="agent_gateway"):
+            test_only_the_composition_root_imports_the_agent_gateway()
     finally:
         bad.unlink()
