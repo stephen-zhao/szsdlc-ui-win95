@@ -186,6 +186,12 @@ class ViewerService:
         out["link_refusal"] = refused
         return out
 
+    def drop(self, pid: str, ref: str, *, reason: str, expect: str) -> dict:
+        """Abandon an item through `szsdlc drop`, refused if it changed since `expect`; szsdlc refuses an empty reason."""
+        project = self._editable(pid)
+        result = _through_szsdlc(lambda: project.edits.drop(ref, reason, expect=expect))
+        return self._after_edit(project, result)
+
     def send(self, pid: str) -> dict:
         """Send unsent changes, once, through `szsdlc sync`: one record for all of them."""
         project = self._editable(pid)

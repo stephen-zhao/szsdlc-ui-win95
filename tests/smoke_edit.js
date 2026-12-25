@@ -149,6 +149,21 @@ const { chromium } = require('playwright');
     await page.waitForSelector(`.menu button[data-label="${idea.id}: refined into"], .menu button[data-label^="${idea.id}: refined into"]`);
     await page.keyboard.press('Escape');
   });
+  await step('Drop… abandons an idea with a reason; an empty reason cannot be sent', async () => {
+    const idea = (await (await fetch(`${base}api/p/${pid}/entities`)).json()).find((r) => r.title === 'Captured in the smoke test');
+    await page.evaluate(([p, id]) => { location.hash = `#${p}--${id}`; }, [pid, idea.id]);
+    await page.click(`${W} .item-page .head-actions button:has-text("Drop…")`);
+    const dlg = `.window.active:has(.drop-what)`;
+    await page.waitForSelector(`${dlg} button:has-text("Drop"):disabled`);  // no reason yet
+    await page.fill(`${dlg} .editor-text`, 'covered by the Inbox toolbar idea');
+    await page.click(`${dlg} button:has-text("Drop"):not(:disabled)`);
+    await page.waitForSelector('.drop-what', { state: 'detached' });
+    await page.waitForSelector(`${W} .item-page:has-text("covered by the Inbox toolbar idea")`);  // the reason shows
+    if (await page.$(`${W} .item-page .head-actions button:has-text("Drop…")`)) throw new Error('Drop… is still offered on a dropped item');
+    await page.click('#tray-unsent');
+    await page.waitForSelector(`.menu button[data-label^="${idea.id}: dropped: covered by"]`);
+    await page.keyboard.press('Escape');
+  });
   await step('findings open from the File menu', async () => {
     await page.click(`${W} .menubar button:has-text("File")`);
     await page.click('.menu button:has-text("Findings…")');
