@@ -18,7 +18,7 @@ from fastapi import Request
 from pydantic import BaseModel, ValidationError
 
 from .map_responses import Refused, problem
-from .wire_model import CaptureRequest, OpenProjectRequest, RefineRequest, RefreshRequest, SetRequest, TagRequest
+from .wire_model import CaptureRequest, DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, SetRequest, TagRequest
 
 MAX_BODY = 65536
 
@@ -108,3 +108,9 @@ def refine_args(body: dict) -> dict:
     """A Refine body as the service's keyword arguments."""
     asked = validated(RefineRequest, body)
     return {"into": asked.into, "expect": asked.expect, "title": asked.title, "parent": asked.parent}
+
+
+def drop_args(body: dict) -> dict:
+    """A Drop body as the service's keyword arguments."""
+    asked = validated(DropRequest, body)
+    return {"reason": asked.reason, "expect": asked.expect}

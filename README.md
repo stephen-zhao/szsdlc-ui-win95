@@ -98,6 +98,12 @@ writes to a project.
   parent. szsdlc makes the new item, marks the idea refined, and links the
   parent. If it refuses the link, the new item stays and the refusal says
   how to fix it. A dropped idea offers no Refine….
+- **Drop:** **Drop…** on an item's page, or on its right-click menu,
+  abandons it with a reason, for any item whose workflow has an abandoned
+  status. The dialog names the status it moves to and stays disabled until
+  there is a reason. szsdlc makes the move through the same checks as a status
+  change, takes a scheduled item off the roadmap, and keeps the reason with
+  the item.
 
 Every edit is one of szsdlc's own operations, so a gate refuses exactly as the
 CLI would, with its remedy, and nothing is written. Each edit names the version

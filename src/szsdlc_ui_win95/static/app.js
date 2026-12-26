@@ -91,6 +91,8 @@
     capture: (pid, text, type) => post(P(pid) + 'capture', { text, type: type || null }),
     // szsdlc refine, then link to a parent by the project's parent relation.
     refine: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/refine', body),
+    // szsdlc drop: abandon an item, with a reason.
+    drop: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/drop', body),
   };
   function apiFor(pid) {
     if (SNAP) {
@@ -489,6 +491,7 @@
       { label: 'Show children', disabled: !(t.flags.can_parent || childrenOf(r.id).length), action: show('children') },
       '-',
       ...(canRefine(r) ? [{ label: 'Refine…', title: 'Turn this into work', action: () => refineIdea(r, src) }, '-'] : []),
+      ...(canDrop(r) ? [{ label: 'Drop…', title: `Abandon this, with a reason: ${abandonedStatus(r)}`, action: () => dropItem(r, src) }, '-'] : []),
       { label: 'Copy ID', icon: 'copy', action: () => copyPlain(r.id, src) },
       { label: 'Copy link', action: () => copyPlain(linkTo(r.id), src) },
       '-',
@@ -851,13 +854,15 @@
       try { if (text) sessionStorage.setItem('szv:draft:' + key, text); else sessionStorage.removeItem('szv:draft:' + key); } catch { /* storage blocked: only the draft is lost */ }
     },
   };
-  function openTextEditor({ title, text = '', placeholder = '', header = null, onSave, onValidate = null, draftKey = null, icon: ic = 'note' }) {
+  // `required`: Save stays disabled while the text is blank. `saveLabel` names the button for what it does.
+  function openTextEditor({ title, text = '', placeholder = '', header = null, onSave, onValidate = null, draftKey = null, icon: ic = 'note', required = false, saveLabel = 'Save' }) {
     const restored = draftKey ? drafts.get(draftKey) : null;
     const w = openWindow({ title, icon: ic, width: 580, height: 400, status: true });
     const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
     const ta = h('textarea', { class: 'editor-text field', placeholder, spellcheck: 'true', 'aria-label': title });
     ta.value = restored ?? text;
-    const bSave = h('button', { class: 'btn default', type: 'button', title: 'Save (Ctrl+Enter)', onclick: () => save() }, 'Save');
+    const bSave = h('button', { class: 'btn default', type: 'button', title: `${saveLabel} (Ctrl+Enter)`, onclick: () => save() }, saveLabel);
+    const blank = () => required && !ta.value.trim();
     const bCancel = h('button', { class: 'btn', type: 'button', title: 'Cancel (Esc)', onclick: () => w.close() }, 'Cancel');
     w.body.append(h('div', { class: 'editor' }, header, msg, ta, h('div', { class: 'row end' }, bSave, bCancel)));
     const dirty = () => ta.value !== text;
@@ -870,7 +875,10 @@
       msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
       msg.hidden = false;
     }
-    function busy(on) { [ta, bSave, bCancel, ...w.body.querySelectorAll('select, input')].forEach((x) => { x.disabled = on; }); }
+    function busy(on) {
+      [ta, bCancel, ...w.body.querySelectorAll('select, input')].forEach((x) => { x.disabled = on; });
+      bSave.disabled = on || blank();
+    }
     const realClose = w.close;
     const finish = () => { if (draftKey) drafts.set(draftKey, ''); realClose(); };
     // Closing with text that would be lost asks first; the draft is cleared either way it ends.
@@ -887,7 +895,8 @@
       busy(true);
       try { await onSave(value); finish(); } catch (err) { busy(false); show(String(err.message || err), err.fix); ta.focus(); }
     }
-    ta.addEventListener('input', () => { if (draftKey) drafts.set(draftKey, dirty() ? ta.value : ''); paint(); });
+    ta.addEventListener('input', () => { if (draftKey) drafts.set(draftKey, dirty() ? ta.value : ''); bSave.disabled = blank(); paint(); });
+    bSave.disabled = blank();
     ['keyup', 'click', 'select'].forEach((ev) => ta.addEventListener(ev, paint));
     w.el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
@@ -1025,6 +1034,37 @@
     fill();
     type.focus();
     return w;
+  }
+
+  // ------------------------------------------------------------------- drop
+  // Abandon an item, with a reason, through szsdlc drop. Offered wherever the
+  // item's workflow declares an abandoned status and its current status has a
+  // move there, never by type name; szsdlc makes the move through the same
+  // checks as set (so a done or refined item cannot be dropped), and keeps the reason.
+  const abandonedStatus = (r) => typeOf(r)?.workflow.statuses.find((s) => s.abandoned)?.name || null;
+  function canDrop(r) {
+    const to = canEdit() ? abandonedStatus(r) : null;
+    if (!to || r.status === to) return false;
+    return (typeOf(r).workflow.statuses.find((s) => s.name === r.status)?.to || []).includes(to);
+  }
+  function dropItem(r, src) {
+    if (!canDrop(r)) return null;
+    const pid = S.pid, ref = r.id, to = abandonedStatus(r);
+    const from = winOf(src) || explorerFor(src);
+    // The precondition is the item as it was when the dialog opened, so a change made since is refused.
+    const seen = S.api.entity(ref).then((d) => d?.hash);
+    const header = h('p', { class: 'drop-what' }, `${ref}  ${plain(r.title)}`, h('br'),
+      `Moves it from ${humanize(r.status || 'none')} to ${humanize(to)}. Why?`);
+    return openTextEditor({
+      title: `Drop ${ref}`, icon: 'note', header, required: true, saveLabel: 'Drop',
+      placeholder: 'The reason, kept with the item: so the same thought arriving again is recognisable.',
+      onSave: async (reason) => {
+        const out = await hub.drop(pid, ref, { expect: await seen, reason });
+        const notes = out.result.notes || [];
+        await reloadProject(pid, `${ref} dropped`, out.entity);
+        if (from?.setStatus && S.pid === pid) from.setStatus([`${ref} dropped`, ...notes]);
+      },
+    });
   }
 
   // -------------------------------------------------------------- markdown
@@ -1648,6 +1688,7 @@
         meta, workflowStrip(t, d.status)),
       h('div', { class: 'head-actions' },
         canRefine(row) ? h('button', { class: 'btn', type: 'button', title: 'Turn this into work: szsdlc refine', onclick: (e) => refineIdea(row, e.currentTarget) }, 'Refine…') : null,
+        canDrop(row) ? h('button', { class: 'btn', type: 'button', title: `Abandon this, with a reason: szsdlc drop (to ${abandonedStatus(row)})`, onclick: (e) => dropItem(row, e.currentTarget) }, 'Drop…') : null,
         h('button', { class: 'btn', type: 'button', title: 'Open this item in a new Explorer window', onclick: () => openItem(row.id, null, { newWindow: true }) }, icon('newwin'), ' New window')));
   }
   function overviewTab(d, t, ctx) {
