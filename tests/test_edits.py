@@ -423,9 +423,9 @@ def test_the_refine_route_keeps_the_guards_and_reports_both_results(served):
 # -- drop (WI-0077) ---------------------------------------------------------------
 def test_drop_abandons_an_idea_with_its_reason_and_logs_it(project):
     svc = service_for(project)
-    out = svc.drop("proj", "IDEA-0001", reason="covered by WI-0002", expect=expect(svc, "IDEA-0001"))
+    out = svc.drop("proj", "IDEA-0001", reason="covered by\n  WI-0002", expect=expect(svc, "IDEA-0001"))
     assert out["result"]["after"] == out["entity"]["status"]
-    assert "covered by WI-0002" in json.dumps(out["entity"])  # the reason shows on the item
+    assert "WI-0002" in json.dumps(out["entity"])  # the reason shows on the item
     log = registry_project(svc).edits.log()
     assert [(e.ref, e.op, e.summary) for e in log] == [("IDEA-0001", "drop", "dropped: covered by WI-0002")]
 

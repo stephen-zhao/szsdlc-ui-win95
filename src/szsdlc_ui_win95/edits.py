@@ -123,7 +123,7 @@ class Edits:
     def drop(self, ref: str, reason: str, *, expect: str) -> Any:
         """`szsdlc drop`: abandon an item, with a reason, through the same checked move as `set`."""
         result = self._mutate("drop", {"ref": ref, "reason": reason, "expect": expect})
-        self._record(result.id, "drop", f"dropped: {reason.strip()}")
+        self._record(result.id, "drop", f"dropped: {' '.join(reason.split())}")  # one line, as szsdlc's journal
         return result
 
     def link(self, ref: str, relation: str, target: str) -> Any:

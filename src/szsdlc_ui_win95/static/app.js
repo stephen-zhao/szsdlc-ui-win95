@@ -1038,12 +1038,14 @@
 
   // ------------------------------------------------------------------- drop
   // Abandon an item, with a reason, through szsdlc drop. Offered wherever the
-  // item's workflow declares an abandoned status, never by type name; szsdlc
-  // makes the move through the same checks as set, and keeps the reason.
+  // item's workflow declares an abandoned status and its current status has a
+  // move there, never by type name; szsdlc makes the move through the same
+  // checks as set (so a done or refined item cannot be dropped), and keeps the reason.
   const abandonedStatus = (r) => typeOf(r)?.workflow.statuses.find((s) => s.abandoned)?.name || null;
   function canDrop(r) {
     const to = canEdit() ? abandonedStatus(r) : null;
-    return !!to && r.status !== to;
+    if (!to || r.status === to) return false;
+    return (typeOf(r).workflow.statuses.find((s) => s.name === r.status)?.to || []).includes(to);
   }
   function dropItem(r, src) {
     if (!canDrop(r)) return null;

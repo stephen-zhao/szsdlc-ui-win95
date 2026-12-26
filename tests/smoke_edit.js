@@ -149,6 +149,12 @@ const { chromium } = require('playwright');
     await page.waitForSelector(`.menu button[data-label="${idea.id}: refined into"], .menu button[data-label^="${idea.id}: refined into"]`);
     await page.keyboard.press('Escape');
   });
+  await step('Drop… is not offered where the workflow has no move to the abandoned status', async () => {
+    const refined = (await (await fetch(`${base}api/p/${pid}/entities`)).json()).find((r) => r.title === 'From the Inbox toolbar');
+    await page.evaluate(([p, id]) => { location.hash = `#${p}--${id}`; }, [pid, refined.id]);
+    await page.waitForSelector(`${W} .item-page .head-actions button:has-text("New window")`);
+    if (await page.$(`${W} .item-page .head-actions button:has-text("Drop…")`)) throw new Error(`Drop… is offered on ${refined.id}, which is ${refined.status}`);
+  });
   await step('Drop… abandons an idea with a reason; an empty reason cannot be sent', async () => {
     const idea = (await (await fetch(`${base}api/p/${pid}/entities`)).json()).find((r) => r.title === 'Captured in the smoke test');
     await page.evaluate(([p, id]) => { location.hash = `#${p}--${id}`; }, [pid, idea.id]);
