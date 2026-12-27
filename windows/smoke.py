@@ -103,7 +103,7 @@ def smoke(setup: Path, work: Path) -> None:
     check(ask(running, "api/meta")["version"] == szsdlc_ui_win95.__version__, "it is this version")
     check(ask(running, "api/projects/skipped") == [], "no project was skipped")
     projects = {p["backend"]["kind"]: p for p in ask(running, "api/projects")}
-    check("git" in projects, "the project in a git repository opened")
+    check("git" in projects, f"the project in a git repository opened (opened: {', '.join(projects)})")
     check(projects["git"]["update_warning"] is None, "and git brought it up to date")
     pid = projects["git"]["id"]
     ask(running, f"api/p/{pid}/capture", {"text": "captured by the smoke test"})
@@ -137,7 +137,9 @@ def smoke(setup: Path, work: Path) -> None:
 
 def main() -> None:
     setup = Path(sys.argv[1]).resolve()
-    work = Path(tempfile.mkdtemp(prefix="smoke-"))
+    # In full: CI's temporary folder is spelt with a short name (RUNNER~1), and
+    # szsdlc does not match its record of a clone against another spelling yet.
+    work = Path(tempfile.mkdtemp(prefix="smoke-")).resolve()
     os.environ["CLAUDE_CONFIG_DIR"] = str(work / "claude")  # szsdlc's records, for everything started from here
     try:
         smoke(setup, work)

@@ -193,7 +193,9 @@ def test_two_processes_end_to_end(tmp_path):
     first = launch("--no-browser")
     try:
         found = desktop.wait_for(lambda: desktop.Instance.read(folder), 60)
-        assert found and found.pid == first.pid
+        assert found
+        if sys.platform != "win32":  # there, a virtual environment's python.exe starts the real one as a child
+            assert found.pid == first.pid
         with desktop._local.open(f"{found.url}api/projects", timeout=10) as r:
             assert [p["name"] for p in json.load(r)] == ["proj"]
         second = launch("--no-browser")
