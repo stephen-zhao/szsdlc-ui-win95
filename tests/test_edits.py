@@ -14,6 +14,10 @@ import threading
 import pytest
 
 from conftest import szsdlc
+from szsdlc import errors as sz_errors
+from szsdlc import ops as sz_ops
+
+from szsdlc_ui_win95.edits import APPLICABLE, LOGGED
 from szsdlc_ui_win95.project import Project
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import make_server
@@ -470,3 +474,113 @@ def test_the_drop_route_keeps_the_guards(served):
     status, _, out = call(served, "POST", path, body, auth)
     assert status == 200 and out["result"]["id"] == "IDEA-0001" and out["entity"]["status"] == out["result"]["after"]
     assert "/api/p/{pid}/entities/{ref}/drop" in call(served, "GET", "/api/openapi.json")[2]["paths"]
+
+
+# -- new, body_set and a list of operations (WI-0088) -------------------------------
+def step(op: str, **params) -> dict:
+    return {"op": op, "params": params}
+
+
+@pytest.fixture
+def loaded(project) -> Project:
+    return Project(project)
+
+
+def logged(loaded) -> list[tuple[str, str, str]]:
+    return [(e.ref, e.op, e.summary) for e in loaded.edits.log()]
+
+
+def on_disk(root) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_new_makes_an_item_and_logs_it(loaded):
+    made = loaded.edits.new("work_item", "Dark scheme")
+    assert loaded.entity(made.id)["title"] == "Dark scheme"
+    assert logged(loaded) == [(made.id, "new", "created: Dark scheme")]
+
+
+def test_body_set_replaces_the_text_unless_the_item_changed(loaded, project):
+    seen = loaded.entity("WI-0002")["hash"]
+    loaded.edits.body_set("WI-0002", "What it is.\n\nAnd why.", expect=seen)
+    assert "What it is.\n\nAnd why." in szsdlc(project, "show", "WI-0002")
+    assert logged(loaded) == [("WI-0002", "body_set", "text replaced (3 lines)")]
+    with pytest.raises(sz_errors.StalePrecondition):
+        loaded.edits.body_set("WI-0002", "Overwritten.", expect=seen)
+    assert "Overwritten." not in szsdlc(project, "show", "WI-0002")
+
+
+def test_a_list_splits_an_idea_into_two_linked_items(loaded, project):
+    """The shape ✦ Refine applies: later operations name items that had no id when it was written."""
+    applied = loaded.edits.apply([
+        step("refine", ref="IDEA-0001", into="requirement", title="Colours follow the scheme",
+             expect=loaded.entity("IDEA-0001")["hash"]),
+        step("body_set", ref="$1", body="It costs $1.\n\n$2"),
+        step("new", type="work_item", title="Add a dark scheme"),
+        step("link", ref="$3", relation="implements", target="$1"),
+        step("link", ref="$3", relation="parent", target="EPIC-0001"),
+        step("tag", ref="$3", tags=["ui"]),
+        step("set", ref="$3", assignments=["opened=2026-01-02"]),
+    ])
+    assert applied.refusal is None and [op for op, _ in applied.ran] == [
+        "refine", "body_set", "new", "link", "link", "tag", "set"]
+    req, item = applied.ran[0][1].id, applied.ran[2][1].id
+    assert "It costs $1.\n\n$2" in szsdlc(project, "show", req)  # a placeholder only where an item is named
+    made = loaded.entity(item)
+    assert (made["parent"], made["tags"], made["fields"]["opened"]) == ("EPIC-0001", ["ui"], "2026-01-02")
+    assert f"implements:\n    - {req}" in szsdlc(project, "show", item)
+    assert loaded.entity("IDEA-0001")["status"] == "refined"
+    assert [(ref, op) for ref, op, _ in logged(loaded)] == [
+        ("IDEA-0001", "refine"), (req, "body_set"), (item, "new"), (item, "link"), (item, "link"),
+        (item, "tag"), (item, "set")]
+
+
+def test_a_list_stops_at_the_first_refusal_and_keeps_what_ran(loaded):
+    applied = loaded.edits.apply([
+        step("new", type="work_item", title="Kept"),
+        step("link", ref="$1", relation="parent", target="REQ-0001"),  # a requirement parents nothing
+        step("tag", ref="$1", tags=["never"]),
+    ])
+    assert [op for op, _ in applied.ran] == ["new"]
+    assert isinstance(applied.refusal, sz_errors.BadInput)
+    made = loaded.entity(applied.ran[0][1].id)  # the reload happened, refusal or not
+    assert (made["title"], made["parent"], made["tags"]) == ("Kept", None, [])
+    assert [op for _, op, _ in logged(loaded)] == ["new"]
+
+
+def test_a_list_over_an_item_that_changed_writes_nothing(loaded, project):
+    seen = loaded.entity("IDEA-0001")["hash"]
+    szsdlc(project, "tag", "IDEA-0001", "later")  # behind the page's back
+    before = on_disk(project)
+    applied = loaded.edits.apply([step("refine", ref="IDEA-0001", into="work_item", expect=seen),
+                                  step("tag", ref="$1", tags=["ui"])])
+    assert applied.ran == () and isinstance(applied.refusal, sz_errors.StalePrecondition)
+    assert on_disk(project) == before and logged(loaded) == []
+
+
+FIRST = step("new", type="work_item", title="Never made")
+
+
+@pytest.mark.parametrize("ops, says", [
+    ([], "no operations"),
+    ([FIRST, step("sync")], "'sync' cannot be applied"),
+    ([FIRST, {"op": "tag"}], "no params"),
+    ([FIRST, step("set", ref="$1", assignments=["status=done"], force=True)], "'force' cannot be given"),
+    ([FIRST, step("new", type="work_item", title="T", status="done")], "'status' cannot be given"),
+    ([FIRST, step("tag", ref="$2", tags=["x"])], "not an earlier operation"),
+    ([FIRST, step("tag", ref="$0", tags=["x"])], "not an earlier operation"),
+    ([FIRST, step("tag", ref="$1", tags="x")], "a list of texts"),
+    ([FIRST, step("tag", ref="$1", tags=[1])], "a list of texts"),
+    ([FIRST, step("body_set", ref="$1", body=None)], "must be a text"),
+    ([FIRST, step("body_set", ref="WI-0001", body="x")], "as expect"),
+], ids=["empty", "op", "params", "force", "status", "itself", "zero", "not-a-list", "not-texts", "null", "expect"])
+def test_a_malformed_list_is_refused_before_any_of_it_runs(loaded, project, ops, says):
+    before = on_disk(project)
+    with pytest.raises(sz_errors.BadInput, match=says):
+        loaded.edits.apply(ops)
+    assert on_disk(project) == before and logged(loaded) == []
+
+
+def test_every_operation_a_list_may_hold_is_szsdlcs_and_is_logged():
+    for op, params in APPLICABLE.items():
+        assert params <= set(sz_ops.OPERATIONS[op].schema()) and op in LOGGED
