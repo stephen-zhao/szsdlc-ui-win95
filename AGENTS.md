@@ -67,7 +67,7 @@ These apply to new code now, and existing code moves to them gradually.
 - **Onion order, inside out:**
   1. **The core:** the model and services, with no IO-framework dependencies. Today the model is `errors`, `documents`, `locations`, `project`, `edits` and `registry` (they read and write projects through szsdlc), and the services are `services/`: what the viewer does, as plain Python.
   2. **The interfaces:** IO-touching code and interface types: `web/` (FastAPI, and its request and response types) and `export.py`.
-  3. **The composition root,** which wires the layers together: `server.py` (with `cli.py` as the command on top).
+  3. **The composition root,** which wires the layers together: `server.py` (with `cli.py`, the command, and `desktop.py`, the app without a console, on top).
 - **A strict DAG between layers:** a layer imports only layers inside it.
 - **Inside a layer,** files are split by domain and may import one another.
 - **The check:** `tests/test_layers.py` holds both rules, and fails if anything outside `web/` imports FastAPI, Starlette, uvicorn or pydantic.
@@ -96,5 +96,6 @@ These apply to new code now, and existing code moves to them gradually.
 | `src/szsdlc_ui_win95/server.py` | The composition root: the service, the web app and the server, wired together |
 | `src/szsdlc_ui_win95/export.py` | The static snapshot |
 | `src/szsdlc_ui_win95/cli.py` | The `szsdlc-ui-win95` command |
+| `src/szsdlc_ui_win95/desktop.py` | The viewer as a desktop app: no console, one copy at a time |
 | `src/szsdlc_ui_win95/static/` | The frontend |
 | `tests/` | Fixture projects are built with szsdlc's own CLI, so they are always valid |

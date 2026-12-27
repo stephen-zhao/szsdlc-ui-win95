@@ -227,3 +227,11 @@ def test_old_spellings_are_accepted_on_input(served, project, tmp_path):
     status, _, body = call(served, "POST", "/api/projects", {"location": str(other), "code_root": str(assets)},
                            {"X-Viewer-Token": token(served)})
     assert status == 201 and body["asset_root"] == str(assets.resolve()) and "code_root" not in body
+
+
+def test_static_types_do_not_come_from_the_machine(served, monkeypatch):
+    """A Windows registry can call .js text/plain, which nosniff would then refuse to run."""
+    import mimetypes
+
+    monkeypatch.setattr(mimetypes, "guess_type", lambda *a, **k: ("text/plain", None))
+    assert call(served, "GET", "/app.js")[1].getheader("Content-Type").startswith("text/javascript")

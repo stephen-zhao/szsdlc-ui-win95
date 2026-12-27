@@ -148,6 +148,10 @@ class RefineResponse(EditResponse):
     link_refusal: dict | None = None
 
 
+class QuitResponse(BaseModel):
+    quitting: bool
+
+
 class SendResponse(BaseModel):
     #: The views redrawn before sending.
     changed: list[str]
