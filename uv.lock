@@ -1349,16 +1349,16 @@ wheels = [
 
 [[package]]
 name = "zhaostephen-szsdlc"
-version = "0.2.21"
+version = "0.2.29"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jinja2" },
     { name = "jsonschema" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f5/61/0825e2dc4cd32d08d74161c692b498c6a4acf66d7211b4d4df4c66e4d26b/zhaostephen_szsdlc-0.2.21.tar.gz", hash = "sha256:7d845b471a138eacb54a748fe9dc298eb81f34029d0725cdc77b8b3386539645", size = 339534, upload-time = "2026-11-29T04:11:20.662Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/7b/61f7d515aa424b4209b5a63278c4fbee300246a0d544214febd27cb4f013/zhaostephen_szsdlc-0.2.29.tar.gz", hash = "sha256:ac221732edc788acef7c75441309250c0c3c4d599241715e4bc77c663b4f5503", size = 365244, upload-time = "2026-12-27T18:02:26.532Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/20/6b/28014652388512511682ca13f7bc9a57252a1cc58d84758cf213878b9756/zhaostephen_szsdlc-0.2.21-py3-none-any.whl", hash = "sha256:5b169001a5be004e5eb5c4898d932e79274d1cde3fa17a52fb9b21d9663e61c2", size = 186753, upload-time = "2026-11-29T04:11:18.969Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/a0/d2b9eef8524a99254566a2d10f365608f9d6d22ad112fe1d6cd5d337d659/zhaostephen_szsdlc-0.2.29-py3-none-any.whl", hash = "sha256:70985dd5418d5c090ce92e8f6a403ceee8ebfb8f3b22472b5e76269482154965", size = 201900, upload-time = "2026-12-27T18:02:25.282Z" },
 ]
 
 [[package]]
@@ -1396,7 +1396,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
     { name = "uvicorn", specifier = ">=0.54.0" },
-    { name = "zhaostephen-szsdlc", specifier = ">=0.2.21" },
+    { name = "zhaostephen-szsdlc", specifier = ">=0.2.29" },
 ]
 provides-extras = ["agent", "dev"]
 
