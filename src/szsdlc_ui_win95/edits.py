@@ -278,6 +278,7 @@ def _check(ops: Sequence[Mapping[str, Any]]) -> None:
     """Refuse a list of operations that could not run as written, before any of it does."""
     if not ops:
         raise sz_errors.BadInput("There are no operations to apply.")
+    guarded: set[str] = set()
     for number, entry in enumerate(ops, start=1):
         op, params = entry.get("op"), entry.get("params")
         if op not in APPLICABLE:
@@ -299,9 +300,13 @@ def _check(ops: Sequence[Mapping[str, Any]]) -> None:
             if found and not 1 <= int(found[1]) < number:
                 raise sz_errors.BadInput(f"{where}: {value} is not an earlier operation of the list.")
         ref = params.get("ref")
-        if ref is not None and not PLACEHOLDER.fullmatch(ref) and not params.get("expect"):
-            # An item that was there before: a change to it since it was read must be refused.
-            raise sz_errors.BadInput(f"{where}: writing {ref} needs the hash it was read with, as expect.")
+        if ref is not None and not PLACEHOLDER.fullmatch(ref):
+            # An item that was there before: a change to it since it was read
+            # must be refused. Checked once, as the list's own writes change it.
+            if params.get("expect"):
+                guarded.add(ref)
+            elif ref not in guarded:
+                raise sz_errors.BadInput(f"{where}: writing {ref} needs the hash it was read with, as expect.")
 
 
 def _filled(value: str, ran: Sequence[tuple[str, Any]]) -> str:

@@ -192,6 +192,30 @@ class ViewerService:
         result = _through_szsdlc(lambda: project.edits.drop(ref, reason, expect=expect))
         return self._after_edit(project, result)
 
+    def apply(self, pid: str, ops: list[dict]) -> dict:
+        """Run a reviewed list of `{op, params}` in order, up to the first refusal.
+
+        Nothing is undone: when some of it ran, the answer holds what did,
+        `made` (the ids of the new items) and the refusal that stopped the
+        rest. When none of it ran, the refusal is raised, as for one edit.
+        """
+        project = self._editable(pid)
+
+        def run():
+            applied = project.edits.apply(ops)
+            if applied.refusal and not applied.ran:
+                raise applied.refusal
+            return applied
+
+        applied = _through_szsdlc(run)
+        out = self._after_edit(project, applied.ran[0][1])
+        del out["result"]
+        err = applied.refusal
+        out.update(ran=[{"op": op, "result": result.to_dict()} for op, result in applied.ran],
+                   made=[result.id for op, result in applied.ran if op in ("refine", "new")],
+                   refusal=err and {"problem": err.problem, "fix": err.fix, "refusal": sz_ops.refusal_to_data(err)})
+        return out
+
     def send(self, pid: str) -> dict:
         """Send unsent changes, once, through `szsdlc sync`: one record for all of them."""
         project = self._editable(pid)

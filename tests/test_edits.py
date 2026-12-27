@@ -535,6 +535,14 @@ def test_a_list_splits_an_idea_into_two_linked_items(loaded, project):
         (item, "tag"), (item, "set")]
 
 
+def test_an_item_already_there_needs_its_expect_once(loaded):
+    """The list's own first write changes the item, so its hash can guard only that one."""
+    applied = loaded.edits.apply([
+        step("refine", ref="IDEA-0001", into="requirement", expect=loaded.entity("IDEA-0001")["hash"]),
+        step("refine", ref="IDEA-0001", into="work_item", title="The work")])
+    assert applied.refusal is None and len({result.id for _, result in applied.ran}) == 2
+
+
 def test_a_list_stops_at_the_first_refusal_and_keeps_what_ran(loaded):
     applied = loaded.edits.apply([
         step("new", type="work_item", title="Kept"),

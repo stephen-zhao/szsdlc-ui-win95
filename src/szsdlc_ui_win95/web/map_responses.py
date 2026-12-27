@@ -12,12 +12,12 @@ from typing import Any
 
 from starlette.responses import Response
 
-from ..services import Conflict, Forbidden, Invalid, NotFound, Rejected, ServiceError, Stale
+from ..services import Conflict, Forbidden, Invalid, NotFound, Rejected, ServiceError, Stale, Unavailable
 
 #: How each service refusal is answered over HTTP.
 STATUS = {NotFound: HTTPStatus.NOT_FOUND, Forbidden: HTTPStatus.FORBIDDEN,
           Invalid: HTTPStatus.BAD_REQUEST, Conflict: HTTPStatus.CONFLICT, Stale: HTTPStatus.CONFLICT,
-          Rejected: HTTPStatus.UNPROCESSABLE_ENTITY}
+          Rejected: HTTPStatus.UNPROCESSABLE_ENTITY, Unavailable: HTTPStatus.BAD_GATEWAY}
 
 
 def send(status: int, body: bytes, ctype: str, extra: dict | None = None) -> Response:
