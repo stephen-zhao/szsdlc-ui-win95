@@ -480,3 +480,8 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .drop-what { margin: 0 0 6px; }
 .refine-parent { display: grid; gap: 4px; }
 .refine-parent select { width: 100%; }
+
+/* My Projects: what a launch could not open, and why. */
+.skipped { flex: none; max-height: 45%; overflow: auto; margin-top: 6px; }
+.skipped h3 { margin: 0 0 4px; font-size: inherit; }
+.skipped-item { background: var(--win); box-shadow: var(--sunken); padding: 6px 8px; margin-bottom: 4px; overflow-wrap: anywhere; user-select: text; }

@@ -16,7 +16,8 @@ from .asgi import Harden
 from .map_requests import (body_schema, capture_args, drop_args, open_project_args, query, refine_args, refresh_args, set_args,
                            tag_args, write_guard)
 from .map_responses import Refused, problem, refusal, send, send_json
-from .wire_model import (CaptureRequest, ChangesResponse, DropRequest, EditResponse, FindingsResponse, ListProjectsResponse, MetaResponse,
+from .wire_model import (CaptureRequest, ChangesResponse, DropRequest, EditResponse, FindingsResponse, ListProjectsResponse,
+                         ListSkippedProjectsResponse, MetaResponse,
                          OpenProjectRequest, OpenProjectResponse, QuitResponse, RefineRequest, RefineResponse, RefreshRequest,
                          RefreshResponse, SendResponse, SetRequest, TagRequest)
 
@@ -68,6 +69,10 @@ def create_app(service: ViewerService, *, allowed_hosts: frozenset[str], token: 
     @read("/api/projects", response_model=ListProjectsResponse)
     def list_projects():
         return send_json(service.projects())
+
+    @read("/api/projects/skipped", response_model=ListSkippedProjectsResponse)
+    def list_skipped_projects():
+        return send_json(service.skipped_projects())
 
     @read("/api/p/{pid}/changes", response_model=ChangesResponse)
     def changes(pid: str):
