@@ -93,6 +93,8 @@
     refine: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/refine', body),
     // szsdlc drop: abandon an item, with a reason.
     drop: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/drop', body),
+    // szsdlc schedule: place an item on a roadmap.
+    schedule: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/schedule', body),
   };
   function apiFor(pid) {
     if (SNAP) {
@@ -680,10 +682,16 @@
     if (op !== 'set') return `tags: ${(out.result.tags || []).map((t) => '#' + t).join(' ') || '(none)'}`;
     return out.result.changes.map((c) => `${c.field} → ${c.after ?? '(not set)'}${c.forced ? ' (forced)' : ''}${c.notes?.length ? ` (${c.notes.join('; ')})` : ''}`).join(', ');
   }
+  // `prefetched` is the item an edit was made on, as it is now; what the edit
+  // left to finish is then kept with it, for its page (or showLeft) to show.
   async function reloadProject(pid, message, prefetched) {
+    const before = CTX.get(pid)?.findings?.rows;
     CTX.delete(pid);
     const ctx = await loadProject(pid);
-    if (prefetched) ctx.prefetched.set(normId(prefetched.id), prefetched);
+    if (prefetched) {
+      ctx.prefetched.set(normId(prefetched.id), prefetched);
+      ctx.left = { ref: normId(prefetched.id), rows: newFindings(before, ctx.findings?.rows) };
+    }
     applyRefresh(pid, ctx, message);
   }
   async function edit(op, ref, body) {
@@ -702,8 +710,135 @@
     return messageBox({ kind: err.status === 422 ? 'warn' : 'error', title: err.title || 'Cannot change that',
       text: [String(err.message || err), err.fix ? `Fix: ${err.fix}` : null].filter(Boolean) });
   }
+  // ------------------------------------------------- what is left to finish
+  // An action is never blocked for what it leaves: szsdlc validate's findings
+  // are shown where it happened, each with its next step or its fix.
+  //
+  // The findings in `after` that `before` did not have. One whose message only
+  // follows the item's status is the same finding, so a kind counts as new on
+  // an item only when the item has more of that kind than it had.
+  function newFindings(before, after) {
+    if (!before || !after) return [];
+    const kindOf = (f) => `${f.kind} ${normId(f.ref) || f.ref}`;
+    const tally = (rows) => rows.reduce((m, f) => m.set(kindOf(f), (m.get(kindOf(f)) || 0) + 1), new Map());
+    const was = tally(before), now = tally(after);
+    const texts = new Set(before.map((f) => `${kindOf(f)} ${f.message}`));
+    return after.filter((f) => now.get(kindOf(f)) > (was.get(kindOf(f)) || 0) && !texts.has(`${kindOf(f)} ${f.message}`));
+  }
+  // The next step the viewer has for a finding, by the finding's kind. Any
+  // other kind shows szsdlc's own fix.
+  const NEXT_STEPS = {
+    'roadmap-missing': { label: 'Schedule…', title: 'Place it on a roadmap: szsdlc schedule', run: (f, src) => scheduleItem(S.byKey.get(normId(f.ref)), src) },
+  };
+  function findingList(rows, { self = null, onStep = null } = {}) {
+    return h('ul', { class: 'left-list' }, rows.map((f) => {
+      const row = S.byKey.get(normId(f.ref));
+      const step = canEdit() && row ? NEXT_STEPS[f.kind] : null;
+      return h('li', null, icon(f.level === 'error' ? 'error' : 'warn'),
+        h('span', { class: 'grow' }, row && normId(f.ref) !== self ? entLink(f.ref) : f.ref, ` ${f.message}`,
+          !step && f.fix ? h('span', { class: 'fix' }, ` Fix: ${f.fix}`) : null),
+        step ? h('button', { class: 'btn small', type: 'button', title: step.title, onclick: (e) => { const src = e.currentTarget; step.run(f, src); onStep?.(); } }, step.label) : null);
+    }));
+  }
+  // On an item's page: what the last change to it left, then its other findings.
+  function findingStrip(row) {
+    const key = normId(row.id);
+    const left = S.left?.ref === key ? S.left.rows : [];
+    const others = (S.findings?.rows || []).filter((f) => normId(f.ref) === key && !left.includes(f));
+    if (!left.length && !others.length) return null;
+    return h('section', { class: 'left', role: 'status', 'aria-label': 'Findings on this item' },
+      left.length ? [h('b', null, 'This change left something to finish:'), findingList(left, { self: key })] : null,
+      others.length ? [left.length ? h('b', null, 'Also to finish:') : null, findingList(others, { self: key })] : null);
+  }
+  // After an edit made away from the item's page: the same list, in a dialog.
+  function showLeft(pid) {
+    if (S.pid !== pid || !S.left?.rows.length) return;
+    const onPage = [...document.querySelectorAll('.window:not(.elsewhere) .item-page')].some((el) => normId(el.dataset.item) === S.left.ref);
+    if (onPage) return;
+    const w = messageBox({ kind: 'warn', title: 'Left to finish', text: ['The change was made. It left something to finish:', findingList(S.left.rows, { onStep: () => w.close() })] });
+  }
+
+  // --------------------------------------------------------------- schedule
+  // Place an item on a roadmap, through szsdlc schedule. The roadmaps, their
+  // horizons and what is on them are the project's own.
+  const onRoadmap = (ref, name) => !!S.roadmaps.find((m) => m.name === name)?.horizons.some((z) => z.items.some((x) => normId(x) === normId(ref)));
+  function scheduleItem(r, src) {
+    if (!canEdit() || !r || !S.roadmaps.length) return null;
+    const pid = S.pid, ref = r.id, maps = S.roadmaps;
+    const from = winOf(src) || explorerFor(src);
+    // The precondition is the item as it was when the dialog opened, so a change made since is refused.
+    const seen = S.api.entity(ref).then((d) => d?.hash);
+    const needs = typeOf(r).workflow.statuses.find((s) => s.name === r.status)?.needs_roadmap || [];
+    const first = maps.find((m) => needs.includes(m.name) && !onRoadmap(ref, m.name)) || maps[0];
+    const w = openWindow({ title: `Schedule ${ref}`, dialog: true, width: 460 });
+    const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
+    const roadmap = h('select', { class: 'field', id: uid() }, maps.map((m) => h('option', { value: m.name, selected: m === first || null }, m.title || humanize(m.name))));
+    const horizon = h('select', { class: 'field', id: uid() });
+    const place = h('select', { class: 'field', id: uid() });
+    const picked = () => maps.find((m) => m.name === roadmap.value);
+    function fillPlaces() {
+      const items = (picked().horizons.find((z) => z.name === horizon.value)?.items || []).filter((x) => normId(x) !== normId(ref));
+      place.replaceChildren(h('option', { value: 'end' }, 'At the end'), items.length ? h('option', { value: 'top' }, 'At the top') : '',
+        ...items.map((x) => h('option', { value: 'after:' + x }, `After ${x}  ${plain(S.byKey.get(normId(x))?.title || '')}`)));
+    }
+    function fillHorizons() {
+      const names = picked().horizons.map((z) => z.name);
+      horizon.replaceChildren(...names.map((n) => h('option', { value: n }, humanize(n))));
+      horizon.value = names[names.length - 1];  // the one szsdlc's own fix names
+      fillPlaces();
+    }
+    roadmap.addEventListener('change', fillHorizons);
+    horizon.addEventListener('change', fillPlaces);
+    const ok = h('button', { class: 'btn default', type: 'button', onclick: () => run() }, 'Schedule');
+    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel');
+    const busy = (on) => [roadmap, horizon, place, ok, cancel].forEach((x) => { x.disabled = on; });
+    async function run() {
+      if (ok.disabled) return;
+      msg.hidden = true;
+      busy(true);
+      let out;
+      try {
+        out = await hub.schedule(pid, ref, { expect: await seen, roadmap: roadmap.value, horizon: horizon.value,
+          top: place.value === 'top', after: place.value.startsWith('after:') ? place.value.slice(6) : null });
+      } catch (err) {
+        busy(false);
+        msg.replaceChildren(icon('error'), h('span', null, String(err.message || err), err.fix ? h('span', { class: 'fix' }, ` Fix: ${err.fix}`) : null));
+        msg.hidden = false;
+        return;
+      }
+      w.close();
+      const said = `${ref} scheduled: ${humanize(out.result.horizon)} #${out.result.index + 1}`;
+      await reloadProject(pid, said, out.entity);
+      if (from?.setStatus && S.pid === pid) from.setStatus([said]);
+      showLeft(pid);
+    }
+    w.body.append(h('div', { class: 'refine schedule' }, msg,
+      h('p', { class: 'drop-what' }, `${ref}  ${plain(r.title)}`),
+      maps.length > 1 ? h('label', { class: 'row', for: roadmap.id }, h('span', null, 'Roadmap:'), roadmap) : null,
+      h('label', { class: 'row', for: horizon.id }, h('span', null, 'Horizon:'), horizon),
+      h('label', { class: 'row', for: place.id }, h('span', null, 'Position:'), place)),
+    h('div', { class: 'row end' }, ok, cancel));
+    fillHorizons();
+    horizon.focus();
+    return w;
+  }
+
+  // Send changes names the errors that go with them first, and still sends.
   async function sendChanges() {
     const pid = S.pid;
+    const [changes, found] = await Promise.all([S.api.changes().catch(() => null), S.api.findings().catch(() => null)]);
+    // Those on the items this viewer changed come first.
+    const changed = new Set((changes?.edits || []).map((e) => normId(e.ref)));
+    const errors = changes?.unsent === false ? [] : (found?.rows || []).filter((f) => f.level === 'error')
+      .sort((a, b) => changed.has(normId(b.ref)) - changed.has(normId(a.ref)));
+    if (!errors.length || S.pid !== pid) return sendNow(pid);
+    const w = messageBox({ kind: 'warn', title: 'Send changes', text: [
+      `This project has ${errors.length} error${errors.length === 1 ? '' : 's'}, to finish now or after sending:`,
+      findingList(errors, { onStep: () => w.close() })],
+    buttons: [{ label: 'Send', default: true, action: () => sendNow(pid) }, { label: 'Not now' }] });
+    return w;
+  }
+  async function sendNow(pid) {
     let out;
     try { out = await hub.send(pid); } catch (err) {
       return messageBox({ kind: 'error', title: 'Send changes', text: [String(err.message || err), err.fix ? `Fix: ${err.fix}` : null,
@@ -729,6 +864,11 @@
     return [s.requires_artifact?.length ? `needs ${s.requires_artifact.join(', ')}` : null,
       s.requires_tasks_complete ? 'needs every task checked' : null].filter(Boolean).join('; ');
   }
+  // Whether moving to `s` would leave the item to be scheduled, which it was
+  // not before. Information only: the move is allowed.
+  function leavesUnscheduled(d, from, s) {
+    return (s.needs_roadmap || []).some((n) => !(from?.needs_roadmap || []).includes(n) && !onRoadmap(d.id, n));
+  }
   function statusControl(d, t) {
     if (!d.status) return null;
     if (!canEdit() || !t.workflow.statuses.length) return h('span', { class: 'pill' }, d.status);
@@ -741,7 +881,10 @@
     const states = new Map(t.workflow.statuses.map((s) => [s.name, s]));
     const moves = (states.get(d.status)?.to || []).filter((n) => states.has(n) && n !== d.status);
     return [{ head: moves.length ? 'Move to' : 'No moves from here' },
-      ...moves.map((n) => { const hint = gateHint(states.get(n)); return { label: hint ? `${n} (${hint})` : n, action: () => edit('set', d.id, { expect: d.hash, values: { status: n } }) }; }),
+      ...moves.map((n) => {
+        const hint = gateHint(states.get(n)), slot = leavesUnscheduled(d, states.get(d.status), states.get(n));
+        return { label: `${n}${hint ? ` (${hint})` : ''}${slot ? ' — needs a roadmap slot' : ''}`, title: slot ? 'Move it now, then schedule it' : null, action: () => edit('set', d.id, { expect: d.hash, values: { status: n } }) };
+      }),
       '-', { label: 'Other…', title: 'Any other status: overrides the workflow, and asks why', action: () => otherStatus(d, t) }];
   }
   function otherStatus(d, t) {
@@ -941,6 +1084,7 @@
         const id = out.result.id;
         await reloadProject(pid, `${id} captured`, out.entity);
         if (from?.setStatus && S.pid === pid) from.setStatus([`${id} captured`]);
+        showLeft(pid);
       },
     });
   }
@@ -1019,6 +1163,7 @@
       await reloadProject(pid, `${ref} refined into ${id}`, out.entity);
       if (S.pid !== pid) return;
       openItem(id, from?.explorer ? from.el : null);
+      showLeft(pid);
       if (out.link_refusal) {
         messageBox({ kind: 'warn', title: `${id} has no ${humanize(S.schema.parent_relation).toLowerCase()}`,
           text: [`${id} was made, but szsdlc refused the link: ${out.link_refusal.problem}`,
@@ -1063,6 +1208,7 @@
         const notes = out.result.notes || [];
         await reloadProject(pid, `${ref} dropped`, out.entity);
         if (from?.setStatus && S.pid === pid) from.setStatus([`${ref} dropped`, ...notes]);
+        showLeft(pid);
       },
     });
   }
@@ -1665,7 +1811,7 @@
       }
       tabs.push({ id: 'relations', label: `Relations (${d.relations.length})`, render: () => relationsTab(row, host) });
       tabs.push({ id: 'documents', label: `Documents (${d.documents.length})`, render: () => documentsTab(d) });
-      root.replaceChildren(itemHeader(row, d, t), tabbed(tabs, host?.tabFor?.get(key), (id) => host?.tabFor?.set(key, id)));
+      root.replaceChildren(itemHeader(row, d, t), findingStrip(row) || '', tabbed(tabs, host?.tabFor?.get(key), (id) => host?.tabFor?.set(key, id)));
     });
     return root;
   }
@@ -2436,7 +2582,7 @@
     const [project, schema, rows, roadmaps, docs, changes, findings] = await Promise.all([api.project(), api.schema(), api.entities(), api.roadmaps(), api.docs(),
       editing ? api.changes().catch(() => NOTHING_UNSENT) : NOTHING_UNSENT, editing ? api.findings().catch(() => null) : null]);
     const ctx = { pid, api, project, schema, rows, roadmaps, docs, byKey: new Map(), byPath: new Map(), types: new Map(),
-      findings: findings && { errors: findings.errors, warnings: findings.warnings }, prefetched: new Map() };
+      findings, left: null, prefetched: new Map() };
     UNSENT.set(pid, changes);
     schema.types.forEach((t) => ctx.types.set(t.prefix, t));
     rows.forEach((r) => { ctx.byKey.set(normId(r.id), r); ctx.byPath.set(r.path, r); });

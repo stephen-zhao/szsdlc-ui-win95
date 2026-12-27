@@ -109,6 +109,18 @@ class DropRequest(BaseModel):
     reason: StrictStr
 
 
+class ScheduleRequest(BaseModel):
+    """Place an item on a roadmap, through `szsdlc schedule`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    horizon: StrictStr
+    #: Which roadmap; may be left out when the project has one.
+    roadmap: StrictStr | None = None
+    #: The item to place it after; last in the horizon when neither this nor `top` is given.
+    after: StrictStr | None = None
+    top: StrictBool = False
+
+
 class Edit(BaseModel):
     """One change this viewer made since the last send."""
     at: str
