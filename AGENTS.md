@@ -97,5 +97,6 @@ These apply to new code now, and existing code moves to them gradually.
 | `src/szsdlc_ui_win95/export.py` | The static snapshot |
 | `src/szsdlc_ui_win95/cli.py` | The `szsdlc-ui-win95` command |
 | `src/szsdlc_ui_win95/desktop.py` | The viewer as a desktop app: no console, one copy at a time |
+| `src/szsdlc_ui_win95/tray.py` | The desktop app's tray icon: Open, About, Quit |
 | `src/szsdlc_ui_win95/static/` | The frontend |
 | `tests/` | Fixture projects are built with szsdlc's own CLI, so they are always valid |

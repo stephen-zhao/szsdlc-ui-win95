@@ -12,6 +12,7 @@ Its files live in one per-user folder (`data_dir`):
 - `instance.json`: where the running copy is (`url`, `token`, `pid`), written
   once it is listening.
 - `viewer.log`: what a console would have shown.
+- `told.txt`: the last version mismatch the tray told of (`tray.py`).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import szsdlc
 from . import __version__
 from .registry import Registry
 from .server import Server, make_server
+from .tray import Tray
 
 APP = "szsdlc-ui-win95"
 #: Tried first, so the page keeps one address: a browser stores its settings per
@@ -215,7 +217,8 @@ def serve(folder: Path, browser: bool) -> int:
               f"{len(registry.projects)} project(s) at {here.url}")
         if browser:
             webbrowser.open(here.url)
-        thread.join()
+        Tray(here.url, server.stop, folder / "told.txt").run(thread)
+        thread.join()  # no tray, or it went away first
     except KeyboardInterrupt:
         pass
     finally:
