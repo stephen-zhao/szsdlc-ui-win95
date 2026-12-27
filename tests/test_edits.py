@@ -7,6 +7,7 @@ that the precondition really is passed, and that every route keeps the guards.
 
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 
@@ -417,3 +418,55 @@ def test_the_refine_route_keeps_the_guards_and_reports_both_results(served):
     status, _, out = call(served, "POST", path, body, auth)
     assert status == 200 and out["entity"]["id"] == out["result"]["id"] and out["link"]["target"] == "EPIC-0001"
     assert "/api/p/{pid}/entities/{ref}/refine" in call(served, "GET", "/api/openapi.json")[2]["paths"]
+
+
+# -- drop (WI-0077) ---------------------------------------------------------------
+def test_drop_abandons_an_idea_with_its_reason_and_logs_it(project):
+    svc = service_for(project)
+    out = svc.drop("proj", "IDEA-0001", reason="covered by\n  WI-0002", expect=expect(svc, "IDEA-0001"))
+    assert out["result"]["after"] == out["entity"]["status"]
+    assert "WI-0002" in json.dumps(out["entity"])  # the reason shows on the item
+    log = registry_project(svc).edits.log()
+    assert [(e.ref, e.op, e.summary) for e in log] == [("IDEA-0001", "drop", "dropped: covered by WI-0002")]
+
+
+def test_dropping_a_scheduled_work_item_takes_it_off_the_roadmap(project):
+    svc = service_for(project)
+    out = svc.drop("proj", "WI-0001", reason="superseded", expect=expect(svc, "WI-0001"))
+    assert out["entity"]["status"] == out["result"]["after"]
+    assert any("roadmap" in note for note in out["result"]["notes"]), out["result"]["notes"]
+    assert "WI-0001" not in szsdlc(project, "next", "--horizon", "now", "--limit", "0")
+
+
+def test_drop_refusals_are_szsdlcs(project):
+    svc = service_for(project)
+    with pytest.raises(Invalid) as empty:
+        svc.drop("proj", "IDEA-0001", reason="  ", expect=expect(svc, "IDEA-0001"))
+    assert empty.value.refusal["class"] == "bad_input"
+    svc.drop("proj", "IDEA-0001", reason="not now", expect=expect(svc, "IDEA-0001"))
+    with pytest.raises(Invalid):  # already in its abandoned status
+        svc.drop("proj", "IDEA-0001", reason="again", expect=expect(svc, "IDEA-0001"))
+    seen = expect(svc, "WI-0002")
+    szsdlc(project, "tag", "WI-0002", "later")  # behind the page's back
+    with pytest.raises(Stale):
+        svc.drop("proj", "WI-0002", reason="x", expect=seen)
+    with pytest.raises(Forbidden):
+        service_for(project, read_only=True).drop("proj", "WI-0002", reason="x", expect=expect(svc, "WI-0002"))
+
+
+def test_the_drop_route_keeps_the_guards(served):
+    auth = {"X-Viewer-Token": token(served)}
+    path = "/api/p/proj/entities/IDEA-0001/drop"
+    body = {"expect": hash_of(served, "IDEA-0001"), "reason": "not now"}
+    assert call(served, "POST", path, body)[0] == 403  # no launch token
+    assert call(served, "POST", path, body, {**auth, "Origin": "http://evil.example"})[0] == 403
+    assert call(served, "POST", path, b"x" * 70000, auth)[0] == 413
+    assert call(served, "POST", "/api/p/nope/entities/IDEA-0001/drop", body, auth)[0] == 404
+    assert call(served, "POST", path, {"reason": "x"}, auth)[0] == 400  # expect is required
+    assert call(served, "POST", path, {**body, "status": "done"}, auth)[0] == 400  # the target is szsdlc's
+    assert call(served, "POST", path, {**body, "expect": "stale"}, auth)[0] == 409
+    status, _, out = call(served, "POST", path, {**body, "reason": ""}, auth)
+    assert status == 400 and out["refusal"]["class"] == "bad_input"
+    status, _, out = call(served, "POST", path, body, auth)
+    assert status == 200 and out["result"]["id"] == "IDEA-0001" and out["entity"]["status"] == out["result"]["after"]
+    assert "/api/p/{pid}/entities/{ref}/drop" in call(served, "GET", "/api/openapi.json")[2]["paths"]
