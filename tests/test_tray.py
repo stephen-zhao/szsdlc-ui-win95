@@ -152,6 +152,15 @@ def test_no_command_or_a_broken_one_is_no_version(monkeypatch):
     assert tray.installed_szsdlc() is None
 
 
+def test_a_pystray_that_fails_to_load_does_not_stop_the_viewer(server, tmp_path, monkeypatch, capsys):
+    """It picks its backend while loading, so more than ImportError can come out of the import."""
+    (tmp_path / "pystray.py").write_text("raise RuntimeError('no display')", encoding="utf-8")
+    monkeypatch.delitem(sys.modules, "pystray", raising=False)
+    monkeypatch.syspath_prepend(tmp_path)
+    assert tray.Tray("http://here/", lambda: None, tmp_path / "told").run(server[0]) is False
+    assert "no display" in capsys.readouterr().err
+
+
 def test_without_pystray_there_is_no_tray(server, tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "pystray", None)  # importing it fails
     assert tray.Tray("http://here/", lambda: None, tmp_path / "told").run(server[0]) is False

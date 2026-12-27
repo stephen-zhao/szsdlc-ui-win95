@@ -100,6 +100,9 @@ class Tray:
             from PIL import Image
         except ImportError:
             return False
+        except Exception:  # noqa: BLE001 - it picks its backend as it loads, and that can fail: run without a tray
+            traceback.print_exc()
+            return False
 
         def shown(icon) -> None:  # on a thread of pystray's, once the icon can be shown
             threading.Thread(target=lambda: (server.join(), icon.stop()), name="tray-stop", daemon=True).start()

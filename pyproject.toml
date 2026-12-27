@@ -39,6 +39,10 @@ dev = [
     "pytest-cov>=5.0",
     "uv>=0.8.11",
 ]
+# Builds the Windows app (windows/).
+installer = [
+    "pyinstaller>=6.22",
+]
 
 [project.scripts]
 szsdlc-ui-win95 = "szsdlc_ui_win95.cli:main"
