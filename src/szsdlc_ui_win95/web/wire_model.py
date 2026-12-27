@@ -101,6 +101,14 @@ class RefineRequest(BaseModel):
     parent: StrictStr | None = None
 
 
+class DropRequest(BaseModel):
+    """Abandon an item, through `szsdlc drop`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    #: Why; szsdlc refuses an empty one.
+    reason: StrictStr
+
+
 class Edit(BaseModel):
     """One change this viewer made since the last send."""
     at: str
