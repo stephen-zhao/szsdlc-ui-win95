@@ -176,6 +176,39 @@ const { chromium } = require('playwright');
     await page.click('.menu button:has-text("Minimize")');
     await page.waitForSelector('.window[data-probe="1"].minimized', { state: 'attached' });
   });
+  await step('windows come back on screen when the browser shrinks, and return when it grows', async () => {
+    const rects = () => page.$$eval('.window:not(.minimized)', (ws) => ws.map((w) => { const r = w.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join(); }));
+    const fits = async (width, height) => {
+      const off = (await rects()).filter((r) => { const [l, t, rt, b] = r.split(',').map(Number); return l < 0 || t < 0 || rt > width || b > height - 30; });
+      if (off.length) throw new Error(`off a ${width}x${height} screen: ${off.join(' | ')}`);
+    };
+    for (let i = 0; i < 3; i++) { await page.click(`${W} .menubar button:has-text("File")`); await page.click('.menu button:has-text("New window")'); }
+    const before = await rects();
+    await page.click(`${W} .tb-btn.min`);  // laid out while hidden, too
+    await page.setViewportSize({ width: 900, height: 600 });
+    await page.click('#tasks button >> nth=-1');
+    await fits(900, 600);
+    await page.setViewportSize({ width: 1366, height: 860 });
+    await page.waitForFunction((n) => document.querySelector('.window.active').getBoundingClientRect().right > n, 900);
+    const after = await rects();
+    if (after.join(' ') !== before.join(' ')) throw new Error(`moved from ${before.join(' ')} to ${after.join(' ')}`);
+  });
+  await step('a window left partly off the screen by a drag is pulled in by a resize', async () => {
+    const bar = await page.locator(`${W} .titlebar .t`).boundingBox();
+    await page.mouse.move(bar.x + 20, bar.y + 5); await page.mouse.down();
+    await page.mouse.move(bar.x + 620, bar.y + 105, { steps: 4 }); await page.mouse.up();
+    const right = () => page.$eval(W, (el) => Math.round(el.getBoundingClientRect().right));
+    if ((await right()) <= 1366) throw new Error('the drag did not leave it partly off the screen');
+    await page.setViewportSize({ width: 1300, height: 860 });
+    await page.waitForFunction(() => document.querySelector('.window.active').getBoundingClientRect().right <= 1300);
+  });
+  await step('the Start menu stays on a short screen, and scrolls', async () => {
+    await page.setViewportSize({ width: 900, height: 220 });
+    await page.click('#start');
+    const m = await page.$eval('.menu', (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, scrolls: el.scrollHeight > el.clientHeight }; });
+    if (m.top < 0 || m.bottom > 220 || !m.scrolls) throw new Error(JSON.stringify(m));
+    await page.keyboard.press('Escape');
+  });
   await browser.close();
   if (errors.length) { console.error(errors.join('\n')); process.exit(1); }
   console.log('smoke ok');

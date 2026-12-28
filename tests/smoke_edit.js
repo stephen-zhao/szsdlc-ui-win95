@@ -71,6 +71,8 @@ const { chromium } = require('playwright');
   });
   await step('the tray lists the edits and sends them', async () => {
     await page.click('#tray-unsent');
+    const m = await page.$eval('.menu', (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, bottom: r.bottom, screen: innerWidth, bar: document.getElementById('taskbar').getBoundingClientRect().top }; });
+    if (m.left < 0 || m.right > m.screen || m.bottom > m.bar + 8) throw new Error(`the tray menu is cut off: ${JSON.stringify(m)}`);
     await page.waitForSelector('.menu button[data-label="WI-0002: status idea → groomed"]');
     await page.click('.menu button[data-label="Send changes"]');
     // The error that goes with them is named first; it does not stop them.
