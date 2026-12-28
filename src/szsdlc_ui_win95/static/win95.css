@@ -403,6 +403,7 @@ button.chip { cursor: pointer; }
 #tray { box-shadow: var(--thin-in); height: 22px; display: flex; align-items: center; gap: 6px; padding: 0 8px; white-space: nowrap; }
 .menu {
   position: fixed; z-index: 100001; background: var(--face); box-shadow: var(--window); padding: 3px; display: flex; min-width: 180px;
+  max-height: 100vh; overflow-y: auto; /* taller than the screen: it scrolls */
 }
 .menu .banner { width: 22px; background: linear-gradient(0deg, var(--title), var(--lo)); color: var(--face-hi); display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; }
 .menu .banner b { writing-mode: vertical-rl; transform: rotate(180deg); font: bold 15px var(--font-ui); letter-spacing: 1px; }
