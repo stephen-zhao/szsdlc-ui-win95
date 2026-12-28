@@ -2773,6 +2773,7 @@
 
   function applyRefresh(pid, ctx, message) {
     if (!S || S.pid !== pid) return;  // switched away meanwhile: the new data is cached for later
+    pendingApply = null;  // one still waiting was read before this, and would bring the older data back
     S = ctx;
     buildDesktop(); updateTray();
     for (const w of WM.list) if (w.pid === pid && w.redraw) w.redraw();
