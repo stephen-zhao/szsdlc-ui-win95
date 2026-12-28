@@ -481,6 +481,28 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .drop-what { margin: 0 0 6px; }
 .refine-parent { display: grid; gap: 4px; }
 .refine-parent select { width: 100%; }
+/* ✦ Refine: what was said and the drafted items scroll; the reply box and the buttons stay. */
+.assist { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px; }
+.assist-main { flex: 1; min-height: 0; overflow: auto; box-shadow: var(--sunken); background: var(--win); }
+.assist-log { padding: 8px 10px; display: grid; gap: 6px; max-width: 74ch; overflow-wrap: anywhere; }
+.assist-log > div { display: grid; grid-template-columns: 28px 1fr; gap: 6px; }
+.assist-log .said { white-space: pre-wrap; }
+.assist-log .md { font: inherit; }
+.assist-log .md > :last-child { margin-bottom: 0; }
+.assist-log p { margin: 0; }
+.assist-item { display: grid; gap: 5px; padding: 8px 10px; background: var(--face); border-top: 1px solid var(--lo); }
+.assist-item label.row > span { width: 64px; flex: none; }
+.assist-item label.row > .field { flex: 1; min-width: 0; }
+.assist-read { background: var(--win); box-shadow: var(--thin-in); padding: 8px 10px; max-height: 320px; overflow: auto; }
+.assist-read .md { font-size: 14px; }
+.assist-source { resize: vertical; font: 13px/1.4 ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace; }
+.assist-say { display: grid; gap: 4px; }
+.assist-say textarea { resize: none; }
+.assist-wait { display: flex; gap: 8px; align-items: center; }
+.progress.working { width: 110px; flex: none; overflow: hidden; }
+.progress.working > b { width: 40%; animation: working 1.6s linear infinite alternate; }
+@keyframes working { to { margin-left: 60%; } }
+@media (prefers-reduced-motion: reduce) { .progress.working > b { animation: none; } }
 
 /* My Projects: what a launch could not open, and why. */
 .skipped { flex: none; max-height: 45%; overflow: auto; margin-top: 6px; }

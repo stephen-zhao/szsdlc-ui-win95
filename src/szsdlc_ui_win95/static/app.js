@@ -60,8 +60,8 @@
   }
   // Every POST carries this launch's token. A refusal is thrown with its
   // problem: status, title, fix (text) and, when szsdlc refused, the refusal as data.
-  async function post(path, body) {
-    const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer-Token': TOKEN },
+  async function post(path, body, signal) {
+    const r = await fetch('/api/' + path, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Viewer-Token': TOKEN },
       body: JSON.stringify(body || {}) });
     const out = await r.json();
     if (!r.ok) {
@@ -94,6 +94,11 @@
     capture: (pid, text, type) => post(P(pid) + 'capture', { text, type: type || null }),
     // szsdlc refine, then link to a parent by the project's parent relation.
     refine: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/refine', body),
+    // Agentic work (✦): an agent drafts from an idea and changes its draft; neither
+    // writes anything. Then what the person reviewed is made, through szsdlc.
+    assistRefine: (pid, ref, body, signal) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/assist/refine', body, signal),
+    assistReply: (pid, session, body, signal) => post(P(pid) + 'assist/' + encodeURIComponent(session) + '/reply', body, signal),
+    assistApply: (pid, body) => post(P(pid) + 'assist/apply', body),
     // szsdlc drop: abandon an item, with a reason.
     drop: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/drop', body),
     // szsdlc schedule: place an item on a roadmap.
@@ -511,7 +516,8 @@
       { label: 'Show documents', action: show('documents') },
       { label: 'Show children', disabled: !(t.flags.can_parent || childrenOf(r.id).length), action: show('children') },
       '-',
-      ...(canRefine(r) ? [{ label: 'Refine…', title: 'Turn this into work', action: () => refineIdea(r, src) }, '-'] : []),
+      ...(canRefine(r) ? [{ label: 'Refine…', title: 'Turn this into work', action: () => refineIdea(r, src) },
+        ...(canAssist(r) ? [{ label: '✦ Refine…', title: ASSIST_TIP, action: () => assistRefine(r, src) }] : []), '-'] : []),
       ...(canDrop(r) ? [{ label: 'Drop…', title: `Abandon this, with a reason: ${abandonedStatus(r)}`, action: () => dropItem(r, src) }, '-'] : []),
       { label: 'Copy ID', icon: 'copy', action: () => copyPlain(r.id, src) },
       { label: 'Copy link', action: () => copyPlain(linkTo(r.id), src) },
@@ -1200,6 +1206,205 @@
     return w;
   }
 
+  // -------------------------------------------------------------- ✦ refine
+  // ✦ marks agentic work, and is the only thing that does: nothing here names an
+  // agent. One drafts what an idea should become; the person edits the items, or
+  // replies to have them changed; only Apply writes, through szsdlc.
+  const ASSIST_TIP = 'Have an agent draft what this becomes, for you to review';
+  const canAssist = (r) => !!META.agentic && canRefine(r);
+  function assistRefine(r, src) {
+    if (!canAssist(r)) return null;
+    const pid = S.pid, ref = r.id, types = refineTypes();
+    const from = winOf(src) || explorerFor(src);
+    let waiting = null;  // the turn being waited for: { abort, timer }
+    const w = openWindow({ key: 'assist:' + ref, title: `✦ Refine ${ref}`, icon: typeIcon(typeOf(r)), width: 680, height: 580, status: true, onclose: () => settle() });
+    if (w.reused) return w;
+    // The draft as the person has it. Kept for this tab, as a text editor's is: a turn is slow to run again.
+    const draftKey = `assist:${pid}:${ref}`;
+    const blank = () => ({ session: null, expect: null, items: [], log: [], text: '' });
+    let d = blank();
+    try { d = { ...d, ...JSON.parse(drafts.get(draftKey) || '{}') }; } catch { /* not readable: start afresh */ }
+    const keep = () => drafts.set(draftKey, d.items.length || d.log.length || d.text ? JSON.stringify(d) : '');
+
+    const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
+    const log = h('div', { class: 'assist-log', role: 'log', 'aria-label': 'What was said' });
+    const cards = h('div', { class: 'assist-items' });
+    const main = h('div', { class: 'assist-main' }, log, cards);
+    const say = h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'true' });
+    const sayLabel = h('label', { for: say.id });
+    const wait = h('div', { class: 'assist-wait', role: 'status', hidden: true });
+    const bSay = h('button', { class: 'btn', type: 'button', onclick: () => turn() });
+    const bApply = h('button', { class: 'btn', type: 'button', title: 'Make these items, through szsdlc', onclick: () => apply() }, 'Apply');
+    const bCancel = h('button', { class: 'btn', type: 'button', title: 'Cancel (Esc)', onclick: () => w.close() }, 'Cancel');
+    w.body.append(h('div', { class: 'assist' }, msg, main, h('div', { class: 'assist-say' }, sayLabel, say, wait),
+      h('div', { class: 'row end' }, bSay, bApply, bCancel)));
+
+    function show(problem, fix) {
+      msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
+      msg.hidden = false;
+    }
+    function paint() {
+      const drafted = d.items.length > 0, on = !!waiting;
+      sayLabel.textContent = d.session ? 'Ask for a change, or about it:' : 'What do you want from it? (optional)';
+      bSay.textContent = d.session ? '✦ Reply' : '✦ Draft';
+      bSay.title = d.session ? 'Send this, with the items as they are now (Ctrl+Enter)' : 'Have it drafted; this changes nothing in the project (Ctrl+Enter)';
+      bSay.disabled = on || (!!d.session && !say.value.trim());
+      bSay.classList.toggle('default', !drafted);
+      bApply.classList.toggle('default', drafted);
+      bApply.hidden = !drafted;
+      bApply.disabled = on;
+      say.disabled = on;
+      cards.querySelectorAll('input, select, textarea, button').forEach((x) => { x.disabled = on; });
+      w.setStatus([drafted ? `${d.items.length} item${d.items.length === 1 ? '' : 's'} drafted` : 'Nothing drafted yet', 'Nothing is written yet']);
+    }
+    function paintLog() {
+      log.replaceChildren(...(d.log.length ? d.log.map((x) => h('div', { class: x.mine ? 'mine' : 'theirs' },
+        h('b', null, x.mine ? 'You' : '✦'), x.mine ? h('div', { class: 'said' }, x.text) : renderMarkdown(x.text, { root: 'sdlc', path: '' })))
+        : [h('p', null, 'An agent reads ', h('b', null, `${ref} ${plain(r.title)}`), ' and drafts the work it should become. You can edit the draft, or ask for changes, before anything is made.')]));
+    }
+    // One card per item. Its inputs write straight to the draft, so what is on screen is what is sent.
+    function paintItems() {
+      cards.replaceChildren(...d.items.map(card));
+      paint();
+    }
+    function card(item, i) {
+      const t = types.find((x) => x.name === item.type) || types[0];
+      const row = (label, field) => { field.id = uid(); return h('label', { class: 'row', for: field.id }, h('span', null, `${label}:`), field); };
+      const on = (field, write, ev = 'input') => { field.addEventListener(ev, () => { write(field.value); keep(); }); return field; };
+      const type = on(h('select', { class: 'field' }, types.map((x) => h('option', { value: x.name, selected: x === t || null }, x.label))), (v) => {
+        item.type = v;
+        // Keep what the new type also has.
+        const to = types.find((x) => x.name === v);
+        item.fields = Object.fromEntries(Object.entries(item.fields).filter(([k]) => to.fields.some((f) => f.name === k)));
+        if (!(parentChoices(to, ref) || []).some((c) => c.id === item.parent)) item.parent = null;
+        const fresh = card(item, i);
+        el.replaceWith(fresh);
+        fresh.querySelector('select').focus();
+      }, 'change');
+      const title = on(h('input', { class: 'field', value: item.title }), (v) => { item.title = v; });
+      const choices = parentChoices(t, ref);
+      const parent = choices && on(h('select', { class: 'field' }, h('option', { value: '' }, 'None'),
+        choices.map((c) => h('option', { value: c.id, selected: c.id === item.parent || null }, `${c.id}  ${plain(c.title)}`))), (v) => { item.parent = v || null; }, 'change');
+      const tags = on(h('input', { class: 'field', value: item.tags.join(' '), placeholder: 'separated by spaces', autocomplete: 'off', spellcheck: 'false' }),
+        (v) => { item.tags = v.split(/[\s,]+/).map((x) => x.replace(/^#/, '')).filter(Boolean); });
+      // Only the fields the draft gives a value; the rest are filled in on the item's own page.
+      const fields = t.fields.filter((f) => f.name in item.fields).map((f) => {
+        const v = item.fields[f.name];
+        const options = f.enum ? f.enum.map(String) : f.kind === 'bool' ? ['true', 'false'] : null;
+        const field = options ? h('select', { class: 'field' }, options.map((o) => h('option', { value: o, selected: o === v || null }, o)))
+          : h('input', { class: 'field', type: f.kind === 'date' ? 'date' : 'text', value: v });
+        return row(humanize(f.name), on(field, (x) => { item.fields[f.name] = x; }, options ? 'change' : 'input'));
+      });
+      const text = on(h('textarea', { class: 'field assist-source', rows: '12', spellcheck: 'true', 'aria-label': `Text of item ${i + 1}`, hidden: true }), (v) => { item.body = v; });
+      text.value = item.body;
+      const read = h('div', { class: 'assist-read' });
+      const mode = (source) => {
+        text.hidden = !source; read.hidden = source;
+        bR.setAttribute('aria-pressed', String(!source)); bS.setAttribute('aria-pressed', String(source));
+        if (!source) read.replaceChildren(item.body.trim() ? renderMarkdown(item.body, { root: 'sdlc', path: '' }) : h('p', { class: 'muted' }, 'No text'));
+      };
+      const bR = h('button', { class: 'tbtn', type: 'button', onclick: () => mode(false) }, 'Rendered');
+      const bS = h('button', { class: 'tbtn', type: 'button', title: 'Edit the text', onclick: () => { mode(true); text.focus(); } }, 'Source');
+      const el = h('section', { class: 'assist-item', 'aria-label': `Item ${i + 1}` },
+        h('div', { class: 'row' }, icon(typeIcon(t)), h('b', { class: 'grow' }, `Item ${i + 1}${d.items.length > 1 ? ` of ${d.items.length}` : ''}`),
+          d.items.length > 1 ? h('button', { class: 'btn small', type: 'button', title: 'Leave this item out', onclick: () => { d.items.splice(d.items.indexOf(item), 1); keep(); paintItems(); } }, 'Remove') : null),
+        row('Type', type), row('Title', title), parent ? row(humanize(S.schema.parent_relation), parent) : null, row('Tags', tags), fields,
+        h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Text:'), bR, bS), read, text);
+      mode(false);
+      return el;
+    }
+
+    // Stop waiting for a turn, answered or not.
+    function settle() {
+      if (!waiting) return;
+      clearInterval(waiting.timer);
+      waiting.abort.abort();
+      waiting = null;
+      wait.hidden = true;
+    }
+    async function turn() {
+      if (bSay.disabled) return;
+      const text = say.value.trim(), session = d.session;
+      const mine = { abort: new AbortController() };
+      const began = Date.now(), secs = h('span', null, '0 s');
+      mine.timer = setInterval(() => { secs.textContent = `${Math.round((Date.now() - began) / 1000)} s`; }, 1000);
+      wait.replaceChildren(h('div', { class: 'progress working', 'aria-hidden': 'true' }, h('b')), h('span', { class: 'grow' }, session ? 'Working on it… ' : 'Drafting… ', secs),
+        h('button', { class: 'btn small', type: 'button', title: 'Stop waiting. The agent may still finish, but its answer is dropped', onclick: () => { settle(); paint(); say.focus(); } }, 'Stop'));
+      wait.hidden = false;
+      waiting = mine;
+      msg.hidden = true;
+      paint();
+      let out = null, failed = null;
+      try {
+        out = session ? await hub.assistReply(pid, session, { message: text, items: d.items.length ? d.items : null }, mine.abort.signal)
+          : await hub.assistRefine(pid, ref, { note: text || null }, mine.abort.signal);
+      } catch (err) { failed = err; }
+      if (waiting !== mine) return;  // stopped, or the window was closed
+      settle();
+      if (failed) {
+        if (session && failed.status === 404) d.session = null;  // the viewer restarted: the next one starts anew
+        show(String(failed.message || failed), failed.fix);
+        paint(); say.focus();
+        return;
+      }
+      d.session = out.session;
+      if (text) d.log.push({ mine: true, text });
+      if (out.text.trim()) d.log.push({ text: out.text });
+      // An answer that only talked leaves the draft, and what it was drafted from, as they are.
+      if (out.items) { d.items = out.items; d.expect = out.expect; }
+      say.value = d.text = '';
+      keep();
+      paintLog();
+      paintItems();
+      // To the newest exchange: its question, then its answer, then the items.
+      const last = [...log.querySelectorAll('.mine')].at(-1);
+      main.scrollTop = session && last ? last.offsetTop - log.firstChild.offsetTop : 0;
+      if (!w.el.classList.contains('minimized')) say.focus();
+    }
+    async function apply() {
+      if (bApply.disabled || bApply.hidden) return;
+      msg.hidden = true;
+      waiting = { abort: new AbortController() };  // holds every control, and is not stopped: a write is quick
+      paint();
+      let out;
+      try { out = await hub.assistApply(pid, { ref, expect: d.expect, items: d.items }); } catch (err) {
+        waiting = null;
+        paint();
+        if (err.refusal?.class === 'stale_precondition') show(`${ref} changed since this was drafted, so nothing was made. Ask for the draft again, and it is made from what ${ref} says now.`);
+        else show(String(err.message || err), err.fix);
+        return;
+      }
+      waiting = null;
+      finish();
+      await reloadProject(pid, `${ref} refined into ${out.made.join(', ')}`, out.entity);
+      if (S.pid !== pid) return;
+      openItem(out.made[0], from?.explorer ? from.el : null);
+      showLeft(pid);
+      if (out.refusal) {
+        messageBox({ kind: 'warn', title: `✦ Refine ${ref}`, text: [`${out.made.join(', ')} ${out.made.length === 1 ? 'was' : 'were'} made and kept, but szsdlc refused a later step, so the rest was not done: ${out.refusal.problem}`,
+          out.refusal.fix ? `Fix: ${out.refusal.fix}` : null].filter(Boolean) });
+      }
+    }
+
+    const realClose = w.close;
+    const finish = () => { drafts.set(draftKey, ''); realClose(); };
+    w.close = () => {
+      if (waiting && !waiting.timer) return;  // applying
+      if (!d.items.length && !say.value.trim()) { finish(); return; }
+      messageBox({ kind: 'warn', title: `✦ Refine ${ref}`, text: d.items.length ? 'Discard this draft?' : 'Discard this text?', buttons: [{ label: 'Discard', action: finish }, { label: 'Keep editing', default: true, action: () => w.focus() }] });
+    };
+    say.addEventListener('input', () => { d.text = say.value; keep(); paint(); });
+    w.el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target === say) { e.preventDefault(); turn(); }
+      else if (e.key === 'Escape' && !openMenuEl) { e.preventDefault(); e.stopPropagation(); w.close(); }
+    });
+    say.value = d.text;
+    paintLog();
+    paintItems();
+    say.focus();
+    return w;
+  }
+
   // ------------------------------------------------------------------- drop
   // Abandon an item, with a reason, through szsdlc drop. Offered wherever the
   // item's workflow declares an abandoned status and its current status has a
@@ -1853,6 +2058,7 @@
         meta, workflowStrip(t, d.status)),
       h('div', { class: 'head-actions' },
         canRefine(row) ? h('button', { class: 'btn', type: 'button', title: 'Turn this into work: szsdlc refine', onclick: (e) => refineIdea(row, e.currentTarget) }, 'Refine…') : null,
+        canAssist(row) ? h('button', { class: 'btn', type: 'button', title: ASSIST_TIP, onclick: (e) => assistRefine(row, e.currentTarget) }, '✦ Refine…') : null,
         canDrop(row) ? h('button', { class: 'btn', type: 'button', title: `Abandon this, with a reason: szsdlc drop (to ${abandonedStatus(row)})`, onclick: (e) => dropItem(row, e.currentTarget) }, 'Drop…') : null,
         h('button', { class: 'btn', type: 'button', title: 'Open this item in a new Explorer window', onclick: () => openItem(row.id, null, { newWindow: true }) }, icon('newwin'), ' New window')));
   }
