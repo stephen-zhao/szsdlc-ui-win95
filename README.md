@@ -181,27 +181,27 @@ turn.
 
 They need the `agent` extra, which brings the
 [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) and its
-own `claude` program (over 300 MB), and an API key from the
-[Claude Console](https://platform.claude.com/), which each draft is billed to:
+own `claude` program (over 300 MB), and Claude Code set up on the computer the
+viewer runs on. **If you already use Claude Code there, that is enough: no API
+key is needed.**
 
 ```sh
 pip install 'zhaostephen-szsdlc-ui-win95[agent]'     # or: uv tool install 'zhaostephen-szsdlc-ui-win95[agent]'
 
-export ANTHROPIC_API_KEY=your-api-key
 szsdlc-ui-win95 --agent
 ```
 
-- **Amazon Bedrock, Google Cloud and Microsoft Foundry** are set up with
-  environment variables, as
-  [for Claude Code](https://code.claude.com/docs/en/authentication). Its
-  settings files are not read.
+- **It runs Claude Code as you have it set up:** your own login, or an API key
+  or cloud provider set in
+  [environment variables](https://code.claude.com/docs/en/authentication), and
+  a draft counts as your own use of it. Its settings files are not read.
 - **`--agent CLAUDE`** runs a `claude` program you name instead. Put projects
   before it, or `--` between them: `szsdlc-ui-win95 ~/code/app --agent`.
 - **Credentials are Claude Code's business.** The viewer never asks for, reads
   or stores any: Claude Code uses what it finds on the computer the viewer runs
   on. If it finds none, the window shows its message.
 - **Use your own, for yourself.** Anyone who can reach the viewer drafts with
-  the credentials on its computer, so do not combine `--agent` with a `--host`
+  the login on its computer, so do not combine `--agent` with a `--host`
   others can reach. Anthropic's
   [terms](https://code.claude.com/docs/en/legal-and-compliance) also do not
   allow running other people's requests on your Claude plan.
@@ -210,6 +210,8 @@ szsdlc-ui-win95 --agent
   and the ID and title of each open item that could be a parent. No other
   item's text. Claude Code keeps its own transcript on that computer, as for
   any session.
+- **Claude Code on another computer,** reached over SSH, is planned
+  (WI-0089). For now it runs on the viewer's own.
 - **Not in the Windows app yet,** nor with `--read-only`.
 
 ## On Windows, without Python

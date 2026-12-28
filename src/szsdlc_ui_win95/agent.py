@@ -42,7 +42,7 @@ class GatewayAssistant:
 
 def _unavailable(why: str) -> Unavailable:
     return Unavailable("The agent did not answer", why.strip() or "Its turn failed without a reason.",
-                       fix="Check that the agent runs on the viewer's computer and has its credentials there, then try again.")
+                       fix="Check that the agent runs and is logged in on the viewer's computer, then try again.")
 
 
 def connect(claude: str = "") -> Assistant:

@@ -56,7 +56,7 @@ def test_an_agent_without_credentials_is_a_502_that_says_so(project, claude, mon
     with serving(project, assistant=connect(str(claude[0]))) as (post, _, _server):
         status, _, out = post(REFINE, {})
     assert (status, out["title"], out["detail"]) == (502, "The agent did not answer", "Not logged in")
-    assert "credentials" in out["fix"]
+    assert "logged in" in out["fix"]
 
 
 def test_a_program_that_is_not_an_agent_is_a_502(project, tmp_path):

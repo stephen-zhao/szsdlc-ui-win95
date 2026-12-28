@@ -39,8 +39,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--read-only", action="store_true",
                     help="refuse every edit; the viewer then never changes a record")
     ap.add_argument("--agent", nargs="?", const="", metavar="CLAUDE",
-                    help="turn on agentic actions, run by Claude Code on this computer with the credentials it finds here, such as "
-                         "ANTHROPIC_API_KEY; "
+                    help="turn on agentic actions, run by Claude Code on this computer as it is set up here, so "
+                         "no API key is needed where it is logged in; "
                          "CLAUDE names its program (default: the Agent SDK's own). Needs the [agent] extra")
     ap.add_argument("--host", default="127.0.0.1", help="interface to bind (default: loopback only)")
     ap.add_argument("--port", type=int, default=8095, help="port (0 picks a free one; default 8095)")

@@ -70,11 +70,12 @@ and capture rather than discuss and forget.
    - **Everything else works without it.** It is off unless `--agent` is given
      and needs the `agent` extra; ✦ is hidden when `/api/meta` says `agentic`
      is false.
-   - **Never handle credentials.** Claude Code uses what it finds. Do not ask
-     for, read, store or pass on a key or a sign-in, and do not offer claude.ai
-     login or suggest it in the docs: Anthropic's
+   - **Never handle credentials, and never require an API key.** Claude Code
+     uses the login or key its own computer already has, as the person set it
+     up. Do not ask for, read, store or pass on either, and add no sign-in of
+     our own: Anthropic's
      [terms](https://code.claude.com/docs/en/legal-and-compliance) do not allow
-     it for a tool like this.
+     a tool like this to offer one.
 
 ## Pull requests that touch the UI show it
 
