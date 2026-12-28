@@ -200,6 +200,7 @@ def test_every_write_route_keeps_the_guards(served):
     routes = [("/api/p/proj/entities/WI-0002/set", {"expect": "h", "values": {"status": "groomed"}}),
               ("/api/p/proj/entities/WI-0002/tag", {"expect": "h", "tags": ["x"]}),
               ("/api/p/proj/entities/WI-0002/untag", {"expect": "h", "tags": ["x"]}),
+              ("/api/p/proj/entities/WI-0002/schedule", {"expect": "h", "horizon": "now"}),
               ("/api/p/proj/send", {})]
     for path, body in routes:
         assert call(served, "POST", path, body)[0] == 403, path  # no launch token
@@ -282,7 +283,7 @@ def test_read_only_answers_403_to_every_edit(project):
 def test_the_api_description_names_the_edit_routes(served):
     paths = call(served, "GET", "/api/openapi.json")[2]["paths"]
     for path in ("/api/p/{pid}/entities/{ref}/set", "/api/p/{pid}/entities/{ref}/tag",
-                 "/api/p/{pid}/entities/{ref}/untag", "/api/p/{pid}/send", "/api/p/{pid}/changes",
+                 "/api/p/{pid}/entities/{ref}/untag", "/api/p/{pid}/entities/{ref}/schedule", "/api/p/{pid}/send", "/api/p/{pid}/changes",
                  "/api/p/{pid}/findings"):
         assert path in paths, path
 
@@ -592,3 +593,61 @@ def test_a_malformed_list_is_refused_before_any_of_it_runs(loaded, project, ops,
 def test_every_operation_a_list_may_hold_is_szsdlcs_and_is_logged():
     for op, params in APPLICABLE.items():
         assert params <= set(sz_ops.OPERATIONS[op].schema()) and op in LOGGED
+
+
+# -- what an action leaves to finish (WI-0090) --------------------------------------
+def missing(svc) -> list[str]:
+    return [r["ref"] for r in svc.findings("proj")["rows"] if r["kind"] == "roadmap-missing"]
+
+
+def test_a_move_that_leaves_a_finding_is_made_and_schedule_finishes_it(project):
+    svc = service_for(project)
+    for status in ("groomed", "ready"):
+        out = svc.set("proj", "WI-0002", {"status": status}, expect=expect(svc, "WI-0002"))
+    assert out["entity"]["status"] == "ready" and missing(svc) == ["WI-0002"]  # allowed, and reported
+    out = svc.schedule("proj", "WI-0002", horizon="now", after="WI-0001", expect=expect(svc, "WI-0002"))
+    assert out["entity"]["placement"] == {"roadmap": out["result"]["roadmap"], "horizon": "now", "position": 2}
+    assert missing(svc) == []
+    out = svc.schedule("proj", "WI-0002", horizon="now", top=True, expect=expect(svc, "WI-0002"))
+    assert out["entity"]["placement"]["position"] == 1
+
+
+def test_schedule_refusals_are_szsdlcs(project):
+    svc = service_for(project)
+    svc.set("proj", "WI-0002", {"status": "groomed"}, expect=expect(svc, "WI-0002"))
+    seen = expect(svc, "WI-0002")
+    with pytest.raises(Rejected):  # not at the status it is scheduled from
+        svc.schedule("proj", "WI-0002", horizon="now", expect=seen)
+    svc.set("proj", "WI-0002", {"status": "ready"}, expect=seen)
+    with pytest.raises(Stale):
+        svc.schedule("proj", "WI-0002", horizon="now", expect=seen)
+    with pytest.raises(Invalid):
+        svc.schedule("proj", "WI-0002", horizon="someday", expect=expect(svc, "WI-0002"))
+    with pytest.raises(Invalid):
+        svc.schedule("proj", "WI-0002", horizon="now", roadmap="nope", expect=expect(svc, "WI-0002"))
+    with pytest.raises(Forbidden):
+        service_for(project, read_only=True).schedule("proj", "WI-0002", horizon="now", expect=expect(svc, "WI-0002"))
+    assert missing(svc) == ["WI-0002"]
+
+
+def test_the_schedule_route_places_an_item(served):
+    auth = {"X-Viewer-Token": token(served)}
+    path = "/api/p/proj/entities/WI-0001/schedule"  # on the roadmap already: this moves it
+    body = {"expect": hash_of(served, "WI-0001"), "horizon": "next", "top": True}
+    assert call(served, "POST", path, {**body, "before": "EPIC-0001"}, auth)[0] == 400  # not offered here
+    assert call(served, "POST", path, {k: v for k, v in body.items() if k != "horizon"}, auth)[0] == 400
+    status, _, out = call(served, "POST", path, body, auth)
+    assert status == 200 and out["entity"]["placement"]["horizon"] == "next" and out["result"]["entity"] == "WI-0001"
+
+
+def test_the_schema_says_which_statuses_need_a_roadmap(project):
+    """The descriptor's `needs_roadmap` agrees with what `szsdlc validate` then reports."""
+    svc = service_for(project)
+    kind = next(t for t in svc.schema("proj")["types"] if t["prefix"] == "WI")
+    needs = {s["name"]: s["needs_roadmap"] for s in kind["workflow"]["statuses"]}
+    maps = [m["name"] for m in svc.schema("proj")["roadmaps"]]
+    assert needs["idea"] == needs["groomed"] == needs["done"] == needs["dropped"] == []
+    assert needs["ready"] == needs["planning"] == maps
+    for status in ("groomed", "ready", "planning"):
+        svc.set("proj", "WI-0002", {"status": status}, expect=expect(svc, "WI-0002"))
+        assert bool(needs[status]) == bool(missing(svc)), status

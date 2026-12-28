@@ -122,6 +122,7 @@ LOGGED: dict[str, Callable[[Mapping[str, Any], Any], tuple[str, str]]] = {
     "refine": lambda params, result: (result.source, f"refined into {result.id}"),
     # One line, as szsdlc's journal has it.
     "drop": lambda params, result: (result.id, f"dropped: {' '.join(params['reason'].split())}"),
+    "schedule": lambda params, result: (result.entity, f"scheduled: {result.horizon} #{result.index + 1}"),
     "link": lambda params, result: (result.id, f"{result.relation} {result.target}"),
     "body_set": lambda params, result: (result.id, describe_body(result.body)),
 }
@@ -173,6 +174,12 @@ class Edits:
     def drop(self, ref: str, reason: str, *, expect: str) -> Any:
         """`szsdlc drop`: abandon an item, with a reason, through the same checked move as `set`."""
         return self._mutate("drop", {"ref": ref, "reason": reason, "expect": expect})
+
+    def schedule(self, ref: str, horizon: str, *, expect: str, roadmap: str | None = None,
+                 after: str | None = None, top: bool = False) -> Any:
+        """`szsdlc schedule`: place an item on a roadmap, last in the horizon unless `after` or `top` says."""
+        return self._mutate("schedule", {"ref": ref, "horizon": horizon, "roadmap": roadmap, "after": after,
+                                         "top": top, "expect": expect})
 
     def link(self, ref: str, relation: str, target: str) -> Any:
         """`szsdlc link`: one relation from `ref` to `target`.

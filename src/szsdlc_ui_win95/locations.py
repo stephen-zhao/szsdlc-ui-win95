@@ -110,7 +110,7 @@ def _folder(text: str) -> Resolved:
                 sz_backend.ensure(linked)
                 backend, root = linked, sdlc_root(linked)
     except sz_errors.SzsdlcError as err:
-        raise ProjectError(str(err)) from None
+        raise ProjectError(err.problem, fix=err.fix) from None
     if root is None or not sz_config.config_path_for(Path(root)).is_file():
         raise ProjectError(f"{start} is not a szsdlc project: no .szsdlc/config.yml in it or above it, "
                            "and its settings name no backend that keeps one elsewhere.")
@@ -121,7 +121,7 @@ def _kept_elsewhere(text: str, backend) -> Resolved:
     try:
         sz_backend.ensure(backend)
     except sz_errors.SzsdlcError as err:
-        raise ProjectError(str(err)) from None
+        raise ProjectError(err.problem, fix=err.fix) from None
     root = Path(sdlc_root(backend))
     if not sz_config.config_path_for(root).is_file():
         raise ProjectError(f"{display(text)} holds no szsdlc project: there is no .szsdlc/config.yml in it "

@@ -164,14 +164,17 @@ class Project:
             return self._refresh_from_backend(replace)
 
     def _refresh_from_backend(self, replace: bool) -> dict:
-        if not replace and locations.has_unsent_changes(self.backend):
+        try:
+            unsent = not replace and locations.has_unsent_changes(self.backend)
+        except sz_errors.SzsdlcError as err:  # the copy cannot be read just now, so nothing is replaced
+            raise ProjectError(err.problem, fix=err.fix) from None
+        if unsent:
             raise UnsentChanges(
                 "This copy has unsent changes. "
                 "Refreshing replaces them with the latest; szsdlc keeps what it replaces.")
         report = locations.refresh(self.backend)
         if not report.ok:
-            raise ProjectError(f"Could not refresh from its sdlc backend: {report.problem}"
-                               + (f" Fix: {report.fix}" if report.fix else ""))
+            raise ProjectError(f"Could not refresh from its sdlc backend: {report.problem}", fix=report.fix or None)
         stamp = self._fingerprint()
         with self._lock:
             # Background refreshes run every minute; when nothing arrived and no
@@ -256,7 +259,8 @@ class Project:
                 "workflow": {"ordered": True, "initial": t.workflow.initial, "terminal_source": "config", "statuses": [
                     {"name": n, "count": used.get(n, 0), "terminal": s.terminal, "abandoned": s.abandoned,
                      "to": list(s.to), "requires_artifact": list(s.requires_artifact),
-                     "requires_tasks_complete": s.requires_tasks_complete, "description": s.description,
+                     "requires_tasks_complete": s.requires_tasks_complete,
+                     "needs_roadmap": self._needs_roadmap(t, n), "description": s.description,
                      "source": "config"} for n, s in t.workflow.states.items()]},
                 "artifacts": list(t.artifacts), "progress_artifact": t.progress_artifact,
                 "journal_artifact": t.journal_artifact,
@@ -282,6 +286,18 @@ class Project:
             "types": types, "relations": relations,
             "roadmaps": [{"name": n, "title": s.title, "horizons": list(s.horizons)} for n, s in cfg.roadmaps.items()],
         }
+
+    def _needs_roadmap(self, entity_type, status: str) -> list[str]:
+        """The roadmaps that require an item of this type to be scheduled in `status`, by szsdlc's own reading.
+
+        An item there and not scheduled is what `szsdlc validate` reports.
+        """
+        workflow = entity_type.workflow
+        if workflow.states[status].terminal:
+            return []
+        return [name for name, spec in self.cfg.roadmaps.items()
+                if (threshold := spec.requires_scheduling.get(entity_type.name))
+                and sz_roadmap.has_reached(workflow, status, threshold)]
 
     def type_of(self, e) -> dict:
         return next(t for t in self.schema["types"] if t["prefix"] == e.type.prefix)

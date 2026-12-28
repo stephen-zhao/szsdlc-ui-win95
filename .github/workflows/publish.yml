@@ -38,6 +38,7 @@ jobs:
     outputs:
       should_publish: ${{ steps.decide.outputs.should_publish }}
       tag: ${{ steps.decide.outputs.tag }}
+      windows: ${{ steps.windows.outputs.present }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -156,6 +157,20 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "should_publish=true" >> "$GITHUB_OUTPUT"
 
+      # A tag from before the Windows app can still be published by hand.
+      - name: Check whether the tag has the Windows app
+        id: windows
+        if: steps.decide.outputs.should_publish == 'true'
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          if git cat-file -e "refs/tags/$TAG:windows/installer.iss" 2>/dev/null; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$TAG has no windows/installer.iss; its release gets no setup program."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   pypi-publish:
     name: Upload release to PyPI
     needs: resolve
@@ -211,3 +226,42 @@ jobs:
           prerelease: true
           generate_release_notes: true
           files: dist/*
+
+  # The setup program is built beside the PyPI upload, not before it: a failure
+  # here never holds back the package, and re-running the failed jobs attaches it.
+  windows:
+    name: Windows app
+    needs: resolve
+    if: needs.resolve.outputs.windows == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+
+  windows-release:
+    name: Attach the setup program to the release
+    needs: [resolve, pypi-publish, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # to add files to the release
+    steps:
+      - name: Download the setup program
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-setup
+
+      - name: Attach it, with its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          SETUP="szsdlc-ui-win95-setup-${TAG#v}.exe"
+          if [ ! -f "$SETUP" ]; then
+            echo "::error::Expected $SETUP, found: $(ls)"
+            exit 1
+          fi
+          sha256sum "$SETUP" | tee "$SETUP.sha256"
+          gh release upload "$TAG" "$SETUP" "$SETUP.sha256" --clobber

@@ -12,7 +12,8 @@ is no second loader to drift from the real one.
 
 ## Install and run
 
-Needs Python 3.12+.
+On Windows there is a [setup program](#on-windows-without-python) that needs no
+Python. Everywhere else, or for the command, Python 3.12+:
 
 ```sh
 pip install zhaostephen-szsdlc-ui-win95     # or: uv tool install zhaostephen-szsdlc-ui-win95
@@ -105,6 +106,17 @@ writes to a project.
   change, takes a scheduled item off the roadmap, and keeps the reason with
   the item.
 
+- **Schedule:** an item its project requires on a roadmap, and that is on
+  none, offers **Schedule…**: pick the horizon and the position (and the
+  roadmap, when there are several).
+
+**An edit is never blocked for what it leaves to finish.** The status menu says
+when a move will leave an item to be scheduled ("needs a roadmap slot"), and
+the item's page lists its `szsdlc validate` findings under the header, the ones
+the last change left first, each with a button for its next step or szsdlc's
+own fix. Send changes names the project's errors before sending, and still
+sends them.
+
 Every edit is one of szsdlc's own operations, so a gate refuses exactly as the
 CLI would, with its remedy, and nothing is written. Each edit names the version
 of the item it was made on. If the item changed since (an agent, the CLI, a
@@ -134,6 +146,39 @@ unsent changes: it skips the project and says so in the status bar. It redraws
 only when something arrived, and never in the middle of a drag, an open menu or
 typing. It also backs off, up to 15 minutes, while it cannot reach where the
 project is kept.
+
+## On Windows, without Python
+
+For 64-bit Windows 10 or 11. It installs for you alone, so it asks for no
+administrator rights.
+
+1. Download `szsdlc-ui-win95-setup-X.Y.Z.exe` from the newest of the
+   [releases](https://github.com/stephen-zhao/szsdlc-ui-win95/releases).
+2. Run it. The program is not signed yet, so Windows may say **Windows
+   protected your PC**: choose **More info**, then **Run anyway**.
+3. Start **szsdlc Viewer** from the Start menu. It opens in your browser, and
+   an icon beside the clock shows it is running: click it to open the viewer
+   again, or right-click it for **About** and **Quit**. Closing the browser tab
+   does not stop it.
+
+It opens every project szsdlc has recorded on this computer. For any other, use
+File → Open project…. **A project kept in a git repository needs
+[Git for Windows](https://git-scm.com/downloads/win)**; My Projects lists
+whatever could not be opened, with the reason and the fix.
+
+To check the download, compare it with the `.sha256` file beside it. In
+PowerShell, in the download folder, this prints `True` when it arrived intact:
+
+```powershell
+$f = "szsdlc-ui-win95-setup-X.Y.Z.exe"; (Get-FileHash $f).Hash -eq (Get-Content "$f.sha256").Split()[0]
+```
+
+- **Upgrade:** run the newer setup program. It stops the running copy first.
+- **Uninstall:** Settings → Apps. Your projects and szsdlc's records stay.
+- **Its own szsdlc:** the app carries one, and tells you once if the `szsdlc`
+  command on your computer is a different version.
+- **If it does not start:** the log is
+  `%LOCALAPPDATA%\szsdlc-ui-win95\viewer.log`.
 
 ## What it does
 
@@ -176,7 +221,8 @@ or `/api/openapi.json` on a running viewer for the API described. The centrepiec
 workflow (states with `terminal`, `abandoned` and gates), artifacts, derived
 attributes and relations, as szsdlc resolved them.
 
-Edits are `POST /api/p/<project>/entities/<ref>/set`, `…/tag` and `…/untag`, each
+Edits are `POST /api/p/<project>/entities/<ref>/set`, `…/tag`, `…/untag` and
+`…/schedule`, each
 with the item's `hash` as `expect`, and `POST /api/p/<project>/send`. They need
 the launch token in the page, like every write. A refusal is
 `application/problem+json` with szsdlc's own refusal as data under `refusal`:
@@ -206,6 +252,10 @@ The same scheme as the other stephen-zhao Python repositories:
 - That run triggers **Publish to PyPI**, which builds the one new tag, checks
   that the tag, the tree's `current_version` and every artifact agree, publishes
   through PyPI trusted publishing, and creates a GitHub pre-release.
+- It also builds the Windows setup program from the same tag, installs,
+  upgrades and uninstalls it on a real Windows (`windows/smoke.py`), and
+  attaches it to the release with its SHA-256. If that part fails, the package
+  is still published; re-run the failed jobs to attach it.
 - To publish an existing tag by hand, run Publish with `workflow_dispatch` and
   name the exact tag.
 

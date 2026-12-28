@@ -19,7 +19,8 @@ from pydantic import BaseModel, ValidationError
 
 from .map_responses import Refused, problem
 from .wire_model import (AssistApplyRequest, AssistItem, AssistRefineRequest, AssistReplyRequest, CaptureRequest,
-                         DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, SetRequest, TagRequest)
+                         DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, ScheduleRequest, SetRequest,
+                         TagRequest)
 
 MAX_BODY = 65536
 
@@ -115,6 +116,13 @@ def drop_args(body: dict) -> dict:
     """A Drop body as the service's keyword arguments."""
     asked = validated(DropRequest, body)
     return {"reason": asked.reason, "expect": asked.expect}
+
+
+def schedule_args(body: dict) -> dict:
+    """A Schedule body as the service's keyword arguments."""
+    asked = validated(ScheduleRequest, body)
+    return {"horizon": asked.horizon, "expect": asked.expect, "roadmap": asked.roadmap, "after": asked.after,
+            "top": asked.top}
 
 
 def _items(asked: list[AssistItem]) -> list[dict]:

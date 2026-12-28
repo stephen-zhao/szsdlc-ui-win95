@@ -27,8 +27,18 @@ const { chromium } = require('playwright');
 
   await step('status moves through the workflow', async () => {
     await move('groomed'); await pillIs('groomed');
+    if (await page.$(`${W} .item-page .left`)) throw new Error('findings show on an item that has none');
+    await page.click(pill);  // the menu says what the move will leave, and still offers it
+    await page.waitForSelector('.menu button[data-label="ready — needs a roadmap slot"]:not(:disabled)');
+    await page.keyboard.press('Escape');
     await move('ready'); await pillIs('ready');
+  });
+  await step('what a move left shows on the item, with its next step', async () => {
+    await page.waitForSelector(`${W} .item-page .left:has-text("This change left something to finish"):has-text("appears on no roadmap") button:has-text("Schedule…")`);
     await move('planning'); await pillIs('planning');
+    // The same finding, only reworded by the move: still shown, not called new.
+    await page.waitForSelector(`${W} .item-page .left:has-text("is planning but appears on no roadmap")`);
+    if (await page.$(`${W} .item-page .left:has-text("This change left")`)) throw new Error('an old finding is called new');
   });
   await step('a gate refuses with its remedy', async () => {
     await page.click(pill);
@@ -63,9 +73,29 @@ const { chromium } = require('playwright');
     await page.click('#tray-unsent');
     await page.waitForSelector('.menu button[data-label="WI-0002: status idea → groomed"]');
     await page.click('.menu button[data-label="Send changes"]');
+    // The error that goes with them is named first; it does not stop them.
+    const box = '.window.dialog:has-text("Send changes"):has-text("errors"):has-text("WI-0002 is planning but appears on no roadmap")';
+    await page.waitForSelector(box);
+    const [height, room] = await page.$eval(`${box} .left-list`, (ul) => { for (let i = 0; i < 60; i++) ul.append(ul.firstChild.cloneNode(true)); return [ul.closest('.window').offsetHeight, innerHeight]; });
+    if (height > room) throw new Error('a long list pushes Send off the screen');
+    if (!/^WI-0002/.test(await page.textContent(`${box} .left-list li`))) throw new Error('the changed item is not first');
+    await page.click(`${box} button:has-text("Not now")`);
+    if (!(await page.isVisible('#tray-unsent'))) throw new Error('Not now sent the changes');
+    await page.click('#tray-unsent');
+    await page.click('.menu button[data-label="Send changes"]');
+    await page.click(`${box} button:text-is("Send")`);
     await page.waitForSelector('#tray-unsent', { state: 'hidden' });
     if ((await page.title()).startsWith('* ')) throw new Error('the title still says unsent');
     await page.waitForSelector(`${W} .statusbar:has-text("Sent")`);
+  });
+  await step('Schedule… finishes it', async () => {
+    await page.click(`${W} .item-page .left button:has-text("Schedule…")`);
+    await page.selectOption('.window.dialog .schedule select >> nth=0', 'now');
+    await page.selectOption('.window.dialog .schedule select >> nth=1', 'top');
+    await page.click('.window.dialog button:text-is("Schedule")');
+    await page.waitForSelector('.schedule', { state: 'detached' });
+    await page.waitForSelector(`${W} .item-page .left`, { state: 'detached' });
+    await page.waitForSelector(`${W} .item-page .meta .chip:has-text("Now #1")`);
   });
   await step('a change made behind the page is never overwritten', async () => {
     await page.evaluate(async ([p, token]) => {
@@ -132,6 +162,7 @@ const { chromium } = require('playwright');
     await page.waitForSelector(`${W} .lv td:has-text("From the Inbox toolbar")`);
     await page.click('#tray-unsent');
     await page.click('.menu button[data-label="Send changes"]');
+    await page.click('.window.dialog:has-text("1 error,") button:text-is("Send")');  // the project's own broken link
     await page.waitForSelector('#tray-unsent', { state: 'hidden' });
   });
   await step('Refine… turns an idea into work with a parent', async () => {

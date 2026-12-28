@@ -6,6 +6,7 @@ import mimetypes
 from http import HTTPStatus
 from importlib import resources
 from pathlib import Path
+from typing import Callable
 
 from fastapi import Depends, FastAPI, Request
 
@@ -13,25 +14,33 @@ from .. import __version__
 from ..services import AssistService, ServiceError, ViewerService
 from .asgi import Harden
 from .map_requests import (assist_apply_args, assist_refine_args, assist_reply_args, body_schema, capture_args,
-                           drop_args, open_project_args, query, refine_args, refresh_args, set_args, tag_args,
-                           write_guard)
+                           drop_args, open_project_args, query, refine_args, refresh_args, schedule_args, set_args,
+                           tag_args, write_guard)
 from .map_responses import Refused, problem, refusal, send, send_json
 from .wire_model import (AssistApplyRequest, AssistApplyResponse, AssistRefineRequest, AssistReplyRequest,
                          AssistTurnResponse, CaptureRequest, ChangesResponse, DropRequest, EditResponse,
-                         FindingsResponse, ListProjectsResponse, MetaResponse, OpenProjectRequest,
-                         OpenProjectResponse, RefineRequest, RefineResponse, RefreshRequest, RefreshResponse,
-                         SendResponse, SetRequest, TagRequest)
+                         FindingsResponse, ListProjectsResponse, ListSkippedProjectsResponse, MetaResponse,
+                         OpenProjectRequest, OpenProjectResponse, QuitResponse, RefineRequest, RefineResponse,
+                         RefreshRequest, RefreshResponse, ScheduleRequest, SendResponse, SetRequest, TagRequest)
 
 STATIC = Path(str(resources.files("szsdlc_ui_win95") / "static")).resolve()
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+#: Python's own types. The module-level functions also read the machine's, and a
+#: Windows registry that calls .js text/plain would stop the page's scripts.
+STATIC_TYPES = mimetypes.MimeTypes()
 TOKEN_META = b'<meta name="viewer-token" content="">'
 HEADERS = {"Server": f"szsdlc-ui-win95/{__version__}", "X-Content-Type-Options": "nosniff",
            "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP}
 
 
-def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: frozenset[str], token: str) -> FastAPI:
-    """The app. Every error is the viewer's application/problem+json, never FastAPI's own shapes."""
+def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: frozenset[str], token: str,
+               on_quit: Callable[[], None] | None = None) -> FastAPI:
+    """The app. Every error is the viewer's application/problem+json, never FastAPI's own shapes.
+
+    `on_quit` stops the viewer; only a launcher that owns the process passes it,
+    and without it there is no quit route.
+    """
     app = FastAPI(title="szsdlc-ui-win95", version=__version__, docs_url=None, redoc_url=None,
                   openapi_url="/api/openapi.json", redirect_slashes=False)
     app.add_middleware(Harden, allowed_hosts=allowed_hosts, headers=HEADERS)
@@ -62,6 +71,10 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
     @read("/api/projects", response_model=ListProjectsResponse)
     def list_projects():
         return send_json(service.projects())
+
+    @read("/api/projects/skipped", response_model=ListSkippedProjectsResponse)
+    def list_skipped_projects():
+        return send_json(service.skipped_projects())
 
     @read("/api/p/{pid}/changes", response_model=ChangesResponse)
     def changes(pid: str):
@@ -154,6 +167,13 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
         service.known(pid)
         return send_json(service.drop(pid, ref, **drop_args(body)))
 
+    @app.post("/api/p/{pid}/entities/{ref}/schedule", response_model=EditResponse,
+              openapi_extra=body_schema(ScheduleRequest))
+    def schedule(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.schedule(pid, ref, **schedule_args(body)))
+
     # Agentic work (✦): an agent drafts, a person reviews, and only apply writes.
     # Refused first when read-only or when no agent is configured.
     @app.post("/api/p/{pid}/entities/{ref}/assist/refine", response_model=AssistTurnResponse,
@@ -182,6 +202,12 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
         service.ensure_can_edit()
         return send_json(service.send(pid))
 
+    if on_quit is not None:
+        @app.post("/api/quit", response_model=QuitResponse)
+        def quit_viewer(body: dict = Depends(write_body)):
+            on_quit()
+            return send_json({"quitting": True})
+
     @app.post("/{path:path}", include_in_schema=False)
     def post_unknown(request: Request, body: dict = Depends(write_body)):
         where = request.url.path + (f"?{request.url.query}" if request.url.query else "")
@@ -198,7 +224,7 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
             return send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
         if not p.is_file():
             return send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
-        ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        ctype = STATIC_TYPES.guess_type(p.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         data = p.read_bytes()

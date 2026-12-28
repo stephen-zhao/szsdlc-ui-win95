@@ -50,6 +50,10 @@ class ViewerService:
     def projects(self) -> list[dict]:
         return self.registry.listing()
 
+    def skipped_projects(self) -> list[dict]:
+        """The projects this launch should serve but could not open, and why."""
+        return [skipped.to_dict() for skipped in self.registry.skipped.values()]
+
     def ensure_can_open(self) -> None:
         """Refuse when this viewer was started with --no-open; asked first, before anything is read."""
         if not self.allow_open:
@@ -66,7 +70,7 @@ class ViewerService:
             pid = self.registry.add(where, Path(asset_root) if asset_root else None, persist=True)
         except ProjectError as err:
             raise Invalid("Cannot open that project", str(err),
-                          fix="Give a folder on this computer that holds a szsdlc project, or where one "
+                          fix=err.fix or "Give a folder on this computer that holds a szsdlc project, or where one "
                               "is kept, such as https://host/org/repo.git.") from None
         return self.registry.summary(pid, self.registry.get(pid))
 
@@ -86,7 +90,7 @@ class ViewerService:
             raise Conflict("Unsent changes would be replaced", str(err),
                            fix="Refresh anyway to replace them, or send them first.") from None
         except ProjectError as err:
-            raise Invalid("Cannot refresh", str(err)) from None
+            raise Invalid("Cannot refresh", str(err), fix=err.fix) from None
         return {**result, "project": self.registry.summary(pid, project)}
 
     # -- one project's reads --------------------------------------------------
@@ -192,6 +196,16 @@ class ViewerService:
         result = _through_szsdlc(lambda: project.edits.drop(ref, reason, expect=expect))
         return self._after_edit(project, result)
 
+    def schedule(self, pid: str, ref: str, *, horizon: str, expect: str, roadmap: str | None = None,
+                 after: str | None = None, top: bool = False) -> dict:
+        """Place an item on a roadmap through `szsdlc schedule`, refused if it changed since `expect`."""
+        project = self._editable(pid)
+        if roadmap is not None and roadmap not in project.cfg.roadmaps:
+            raise Invalid("No such roadmap", f"This project has no roadmap `{roadmap}`.")
+        result = _through_szsdlc(lambda: project.edits.schedule(ref, horizon, expect=expect, roadmap=roadmap,
+                                                                after=after, top=top))
+        return self._after_edit(project, result, result.entity)
+
     def apply(self, pid: str, ops: list[dict]) -> dict:
         """Run a reviewed list of `{op, params}` in order, up to the first refusal.
 
@@ -236,9 +250,9 @@ class ViewerService:
         self.ensure_can_edit()
         return self.known(pid)
 
-    def _after_edit(self, project, result) -> dict:
+    def _after_edit(self, project, result, ref: str | None = None) -> dict:
         """The post-state: the operation's result, the item as it is now, what is unsent, the finding counts."""
-        found = project.entity(result.id) or {}
+        found = project.entity(ref or result.id) or {}
         try:
             counts = project.edits.findings(limit=1)  # the counts cover every finding
             findings = {"errors": counts["errors"], "warnings": counts["warnings"]}

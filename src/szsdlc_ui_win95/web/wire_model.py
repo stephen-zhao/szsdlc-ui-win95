@@ -29,6 +29,18 @@ class ListProjectsResponse(RootModel[list[ProjectSummary]]):
     """Every project this viewer serves."""
 
 
+class SkippedProject(BaseModel):
+    """A project this launch should serve but could not open."""
+    name: str
+    location: str
+    problem: str
+    fix: str | None = None
+
+
+class ListSkippedProjectsResponse(RootModel[list[SkippedProject]]):
+    """Every project that did not open, and why."""
+
+
 class OpenProjectRequest(BaseModel):
     """A folder on this computer, or where a backend keeps a project."""
     model_config = ConfigDict(extra="ignore")
@@ -107,6 +119,18 @@ class DropRequest(BaseModel):
     expect: str
     #: Why; szsdlc refuses an empty one.
     reason: StrictStr
+
+
+class ScheduleRequest(BaseModel):
+    """Place an item on a roadmap, through `szsdlc schedule`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    horizon: StrictStr
+    #: Which roadmap; may be left out when the project has one.
+    roadmap: StrictStr | None = None
+    #: The item to place it after; last in the horizon when neither this nor `top` is given.
+    after: StrictStr | None = None
+    top: StrictBool = False
 
 
 class Edit(BaseModel):
@@ -231,6 +255,10 @@ class AssistApplyResponse(BaseModel):
     refusal: ApplyRefusal | None
     changes: ChangesResponse
     findings: FindingCounts | None = None
+
+
+class QuitResponse(BaseModel):
+    quitting: bool
 
 
 class SendResponse(BaseModel):
