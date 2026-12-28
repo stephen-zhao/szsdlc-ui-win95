@@ -126,6 +126,14 @@ class Edits:
         self._record(result.id, "drop", f"dropped: {' '.join(reason.split())}")  # one line, as szsdlc's journal
         return result
 
+    def schedule(self, ref: str, horizon: str, *, expect: str, roadmap: str | None = None,
+                 after: str | None = None, top: bool = False) -> Any:
+        """`szsdlc schedule`: place an item on a roadmap, last in the horizon unless `after` or `top` says."""
+        result = self._mutate("schedule", {"ref": ref, "horizon": horizon, "roadmap": roadmap, "after": after,
+                                           "top": top, "expect": expect})
+        self._record(result.entity, "schedule", f"scheduled: {result.horizon} #{result.index + 1}")
+        return result
+
     def link(self, ref: str, relation: str, target: str) -> Any:
         """`szsdlc link`: one relation from `ref` to `target`.
 
