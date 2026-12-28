@@ -1,0 +1,98 @@
+# Builds the Windows setup program and puts it through install, run, upgrade,
+# quit and uninstall on a real Windows (windows/smoke.py). The setup program is
+# kept as an artifact of the run. publish.yml calls this for a release's tag.
+
+name: Windows app
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "windows/**"
+      - "tests/test_desktop.py"
+      - "tests/test_tray.py"
+      - "tests/test_installer.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: "The release tag to build, already checked by the caller."
+        required: true
+        type: string
+
+# When called, `github` describes the caller, so a release is told apart by its
+# tag; and a release is never cancelled part way.
+concurrency:
+  group: windows-app-${{ inputs.tag || github.ref }}
+  cancel-in-progress: ${{ !inputs.tag }}
+
+permissions:
+  contents: read
+
+env:
+  # The Python the app is built with, and ships.
+  UV_PYTHON: "3.13"
+  UV_PYTHON_PREFERENCE: only-managed
+
+jobs:
+  tests:
+    name: desktop tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Run the desktop app's tests
+        run: uv run --extra windows pytest tests/test_desktop.py tests/test_tray.py tests/test_installer.py -rs
+
+  installer:
+    name: setup program
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      # The latest szsdlc, not the locked one: the app should match the szsdlc
+      # command people have, and says so when it does not.
+      - name: Install what the app is built from
+        run: uv sync --no-dev --extra windows --group installer --upgrade-package zhaostephen-szsdlc
+
+      - name: Build the app
+        run: uv run --no-sync pyinstaller --noconfirm windows/szsdlc-ui-win95.spec
+
+      - name: Build the setup program
+        run: |
+          $version = uv run --no-sync python -c "import szsdlc_ui_win95; print(szsdlc_ui_win95.__version__)"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" windows\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SETUP=dist\szsdlc-ui-win95-setup-$version.exe" >> $env:GITHUB_ENV
+
+      - name: Install, run, upgrade, quit and uninstall it
+        run: uv run --no-sync python windows/smoke.py $env:SETUP
+
+      - name: Upload the setup program
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: ${{ env.SETUP }}
+          if-no-files-found: error
+          retention-days: 14

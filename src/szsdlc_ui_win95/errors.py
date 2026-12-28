@@ -2,7 +2,11 @@
 
 
 class ProjectError(ValueError):
-    """A location that cannot be opened as a project."""
+    """A location that cannot be opened as a project, and what to do about it when that is known."""
+
+    def __init__(self, message: str, fix: str | None = None):
+        super().__init__(message)
+        self.fix = fix
 
 
 class UnsentChanges(ProjectError):
