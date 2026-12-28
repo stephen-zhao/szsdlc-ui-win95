@@ -199,6 +199,7 @@
   };
 
   // --------------------------------------------------------- window manager
+  const TASKBAR = 30;  // its height, in win95.css
   const WM = { z: 10, list: [], cascade: 0, active: null };
   const tasks = () => document.getElementById('tasks');
 
@@ -213,12 +214,11 @@
       const ex = WM.list.find((w) => w.key === o.key);
       if (ex) { ex.restore(); ex.focus(); ex.reused = true; return ex; }
     }
-    const vw = innerWidth, vh = innerHeight - 30;
+    const vw = innerWidth, vh = innerHeight - TASKBAR;
     const width = Math.min(o.width || 560, vw - 8), height = Math.min(o.height || 420, vh - 8);
     let x = o.x, y = o.y;
-    if (o.dialog) { x = (vw - width) / 2; y = Math.max(8, vh / 2 - 140); }
+    if (o.dialog) { x = (vw - width) / 2; y = Math.max(8, Math.min(vh / 2 - 140, vh - height)); }  // its body is filled in later
     if (x == null) { x = 60 + (WM.cascade % 7) * 26; y = 20 + (WM.cascade % 7) * 26; WM.cascade++; }
-    x = Math.max(0, Math.min(x, vw - width)); y = Math.max(0, Math.min(y, vh - height));
 
     const titleText = h('span', { class: 't' }, o.title);
     const ctrls = [];
@@ -233,7 +233,7 @@
     const status = o.status ? h('div', { class: 'statusbar' }) : null;
     const el = h('section', {
       class: 'window' + (o.dialog ? ' dialog' : ''), role: o.dialog ? 'dialog' : 'region', 'aria-label': o.title,
-      style: { left: x + 'px', top: y + 'px', width: width + 'px', height: o.dialog ? 'auto' : height + 'px' },
+      style: { height: 'auto' },
     }, bar, o.menu ? menubar(o.menu) : null, body, status, o.dialog ? null : h('div', { class: 'grip', 'aria-hidden': 'true' }));
     document.body.append(el);
 
@@ -244,6 +244,7 @@
 
     const w = {
       key: o.key, pid, el, body, reused: false,
+      want: { x, y, width, height: o.dialog ? null : height },
       setTitle(t) { titleText.textContent = t; el.setAttribute('aria-label', t); if (taskBtn) { taskBtn.title = t; taskBtn.lastChild.textContent = t; } },
       setStatus(parts) { if (status) status.replaceChildren(...parts.map((p) => h('div', null, p))); },
       focus() {
@@ -268,17 +269,31 @@
     bar.addEventListener('dblclick', (e) => { if (!o.dialog && !e.target.closest('button')) w.toggleMax(); });
     drag(bar, el, (dx, dy, start) => {
       if (el.classList.contains('maximized')) return;
-      el.style.left = Math.max(-start.w + 60, Math.min(innerWidth - 60, start.l + dx)) + 'px';
-      el.style.top = Math.max(0, Math.min(innerHeight - 50, start.t + dy)) + 'px';
+      w.want.x = Math.max(-start.w + 60, Math.min(innerWidth - 60, start.l + dx));
+      w.want.y = Math.max(0, Math.min(innerHeight - 50, start.t + dy));
+      el.style.left = w.want.x + 'px'; el.style.top = w.want.y + 'px';
     });
     const grip = el.querySelector('.grip');
     if (grip) drag(grip, el, (dx, dy, start) => {
-      el.style.width = Math.max(260, start.w + dx) + 'px';
-      el.style.height = Math.max(160, start.h + dy) + 'px';
+      w.want = { x: start.l, y: start.t, width: Math.max(260, start.w + dx), height: Math.max(160, start.h + dy) };
+      el.style.width = w.want.width + 'px'; el.style.height = w.want.height + 'px';
     });
+    layOut(w);
     WM.list.push(w); w.focus();
     return w;
   }
+  // Put a window where it is wanted, or as near as keeps all of it on the desktop. Only a
+  // person's drag changes `want`, so a window pushed in by a smaller browser goes back when
+  // it grows; and nothing visible is measured, so a minimized window is laid out right too.
+  function layOut(w) {
+    const vw = innerWidth, vh = innerHeight - TASKBAR, { x, y, width, height } = w.want;
+    const wd = Math.min(width, vw - 8), ht = height == null ? w.el.offsetHeight : Math.min(height, vh - 8);
+    w.el.style.width = wd + 'px';
+    if (height != null) w.el.style.height = ht + 'px';
+    w.el.style.left = Math.max(0, Math.min(x, vw - wd)) + 'px';
+    w.el.style.top = Math.max(0, Math.min(y, vh - ht)) + 'px';
+  }
+  addEventListener('resize', () => WM.list.forEach(layOut));
   function focusTop() {
     const vis = WM.list.filter((w) => !w.el.classList.contains('minimized') && !w.el.classList.contains('elsewhere'));
     vis.sort((a, b) => +a.el.style.zIndex - +b.el.style.zIndex);
@@ -310,11 +325,12 @@
     if (lost && m.ret && m.ret.isConnected && typeof m.ret.focus === 'function') m.ret.focus({ preventScroll: true });
     setTimeout(() => flushPending(), 0);  // a redraw that waited for the menu
   }
-  // Put a menu at (x, y), flipping it to the other side of (fx, fy) when it would leave the screen.
+  // Put a menu at (x, y), flipping it to the other side of (fx, fy) when it would leave the screen,
+  // and never past an edge: what it opens from may itself be partly off the screen.
   function placeMenu(el, x, y, fx = x, fy = y) {
     const w = el.offsetWidth, ht = el.offsetHeight;
-    el.style.left = Math.max(0, x + w > innerWidth ? fx - w : x) + 'px';
-    el.style.top = Math.max(0, y + ht > innerHeight ? fy - ht : y) + 'px';
+    el.style.left = Math.max(0, Math.min(x + w > innerWidth ? fx - w : x, innerWidth - w)) + 'px';
+    el.style.top = Math.max(0, Math.min(y + ht > innerHeight ? fy - ht : y, innerHeight - ht)) + 'px';
   }
   const menuLabel = (b) => (b.dataset.label || '').replace(/^[^\p{L}\p{N}]+/u, '').toLowerCase();
   function menuKeys(el, e) {
@@ -376,8 +392,7 @@
     if (opts.at) placeMenu(el, opts.at.x, opts.at.y);
     else {
       const r = anchor.getBoundingClientRect();
-      if (opts.above) { el.style.left = r.left + 'px'; el.style.bottom = (innerHeight - r.top) + 'px'; }
-      else { el.style.left = Math.max(0, Math.min(r.left, innerWidth - el.offsetWidth - 4)) + 'px'; el.style.top = r.bottom + 'px'; }
+      placeMenu(el, r.left, opts.above ? r.top - el.offsetHeight : r.bottom, r.right, r.top);
       anchor.setAttribute('aria-expanded', 'true');
     }
     el.addEventListener('keydown', (e) => menuKeys(el, e));
@@ -1456,7 +1471,7 @@
   }
 
   function openExplorer(node = 'project') {
-    const vw = innerWidth, vh = innerHeight - 30;
+    const vw = innerWidth, vh = innerHeight - TASKBAR;
     const w = openWindow({
       title: 'Exploring', icon: 'computer', width: Math.min(1180, vw - 104), height: Math.min(760, vh - 10), status: true,
       menu: [
