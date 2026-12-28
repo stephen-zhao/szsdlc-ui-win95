@@ -174,7 +174,8 @@ class ViewerService:
 
         The relation is the project's own parent relation, never the caller's.
         A refused link does not undo the refine: it comes back as
-        `link_refusal`, next to the new entity.
+        `link_refusal`, next to the new entity, with the same three parts as
+        any refusal: the problem, the fix as text, the refusal as data.
         """
         project = self._editable(pid)
         made = _through_szsdlc(lambda: project.edits.refine(ref, into, title or None, expect=expect))
@@ -184,7 +185,7 @@ class ViewerService:
             try:
                 linked = project.edits.link(made.id, relation, parent)
             except sz_errors.SzsdlcError as err:
-                refused = sz_ops.refusal_to_data(err)
+                refused = {"problem": err.problem, "fix": err.fix or None, "refusal": sz_ops.refusal_to_data(err)}
         out = self._after_edit(project, made)
         out["link"] = linked.to_dict() if linked else None
         out["link_refusal"] = refused

@@ -166,12 +166,19 @@ class EditResponse(BaseModel):
     findings: FindingCounts | None = None
 
 
+class LinkRefusal(BaseModel):
+    """szsdlc's refusal of a link, in the parts a problem has: text for a person, data for a program."""
+    problem: str
+    fix: str | None = None
+    refusal: dict
+
+
 class RefineResponse(EditResponse):
     """The post-state of a refine: `entity` is the new entity."""
     #: The parent link's result, when one was asked for and made.
     link: dict | None = None
-    #: szsdlc's refusal of the parent link, as data: the new entity stays.
-    link_refusal: dict | None = None
+    #: szsdlc's refusal of the parent link: the new entity stays.
+    link_refusal: LinkRefusal | None = None
 
 
 # -- agentic work (✦) --------------------------------------------------------

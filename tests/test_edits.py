@@ -379,7 +379,9 @@ def test_a_refused_link_keeps_the_new_entity(project):
     svc = service_for(project)
     out = svc.refine("proj", "IDEA-0001", into="work_item", parent="REQ-0001", expect=expect(svc, "IDEA-0001"))
     new = out["result"]["id"]
-    assert out["link"] is None and out["link_refusal"]["problem"]
+    refused = out["link_refusal"]
+    assert out["link"] is None and refused["problem"] == refused["refusal"]["problem"]
+    assert refused["fix"].startswith("szsdlc ")  # text to read, as in every other refusal (WI-0099)
     assert svc.entity("proj", new)["parent"] is None  # made, not linked
 
 
@@ -406,6 +408,15 @@ def test_a_dropped_idea_is_szsdlcs_refusal(project):
     with pytest.raises((Rejected, Invalid)) as refused:
         svc.refine("proj", "IDEA-0001", into="work_item", expect=expect(svc, "IDEA-0001"))
     assert refused.value.refusal["class"] in {"refused", "bad_input"}
+
+
+def test_the_refine_route_gives_a_refused_link_its_fix_as_text(served):
+    auth = {"X-Viewer-Token": token(served)}
+    seen = call(served, "GET", "/api/p/proj/entities/IDEA-0001", None, auth)[2]["hash"]
+    status, _, out = call(served, "POST", "/api/p/proj/entities/IDEA-0001/refine",
+                          {"expect": seen, "into": "work_item", "parent": "REQ-0001"}, auth)
+    assert status == 200 and out["link"] is None
+    assert isinstance(out["link_refusal"]["fix"], str) and out["link_refusal"]["refusal"]["class"]
 
 
 def test_the_refine_route_keeps_the_guards_and_reports_both_results(served):

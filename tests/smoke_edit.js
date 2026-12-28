@@ -71,6 +71,8 @@ const { chromium } = require('playwright');
   });
   await step('the tray lists the edits and sends them', async () => {
     await page.click('#tray-unsent');
+    const m = await page.$eval('.menu', (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, bottom: r.bottom, screen: innerWidth, bar: document.getElementById('taskbar').getBoundingClientRect().top }; });
+    if (m.left < 0 || m.right > m.screen || m.bottom > m.bar + 8) throw new Error(`the tray menu is cut off: ${JSON.stringify(m)}`);
     await page.waitForSelector('.menu button[data-label="WI-0002: status idea → groomed"]');
     await page.click('.menu button[data-label="Send changes"]');
     // The error that goes with them is named first; it does not stop them.
@@ -179,6 +181,26 @@ const { chromium } = require('playwright');
     await page.click('#tray-unsent');
     await page.waitForSelector(`.menu button[data-label="${idea.id}: refined into"], .menu button[data-label^="${idea.id}: refined into"]`);
     await page.keyboard.press('Escape');
+  });
+  await step('a refused parent link says how to fix it, in words', async () => {
+    // The picker offers only what the relation allows, so choose what became wrong after it was drawn.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Alt+KeyI');
+    await page.fill('.editor-text', 'Its parent goes away');
+    await page.click('.window.active:has(.editor-text) button:has-text("Save")');
+    await page.waitForSelector('.editor-text', { state: 'detached' });
+    const idea = (await (await fetch(`${base}api/p/${pid}/entities`)).json()).find((r) => r.title === 'Its parent goes away');
+    await page.evaluate(([p, id]) => { location.hash = `#${p}--${id}`; }, [pid, idea.id]);
+    await page.click(`${W} .item-page .head-actions button:has-text("Refine…")`);
+    const dlg = '.window.active:has(.refine)';
+    await page.waitForSelector(`${dlg} .refine-parent:not([hidden])`);
+    await page.$eval(`${dlg} .refine-parent select`, (s) => { s.append(new Option('REQ-0001', 'REQ-0001')); s.value = 'REQ-0001'; });
+    await page.click(`${dlg} button:has-text("OK")`);
+    const box = '.window.dialog:has-text("refused the link")';
+    await page.waitForSelector(box);
+    const said = await page.textContent(`${box} .wbody`);
+    if (!/Fix: szsdlc /.test(said) || said.includes('[object')) throw new Error(`the box says "${said}"`);
+    await page.click(`${box} button:has-text("OK")`);
   });
   await step('Drop… is not offered where the workflow has no move to the abandoned status', async () => {
     const refined = (await (await fetch(`${base}api/p/${pid}/entities`)).json()).find((r) => r.title === 'From the Inbox toolbar');

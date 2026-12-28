@@ -256,6 +256,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
+          SZSDLC: ${{ needs.windows.outputs.szsdlc }}
         run: |
           set -euo pipefail
           SETUP="szsdlc-ui-win95-setup-${TAG#v}.exe"
@@ -265,3 +266,11 @@ jobs:
           fi
           sha256sum "$SETUP" | tee "$SETUP.sha256"
           gh release upload "$TAG" "$SETUP" "$SETUP.sha256" --clobber
+
+          # The app carries its own szsdlc, so the notes say which. A re-run
+          # replaces the line rather than adding another.
+          : "${SZSDLC:?the build did not say which szsdlc it bundles}"
+          LEAD="**Windows setup program:** bundles szsdlc"
+          gh release view "$TAG" --json body --jq .body | { grep -vF "$LEAD" || true; } > notes.md
+          printf '\n%s %s.\n' "$LEAD" "$SZSDLC" >> notes.md
+          gh release edit "$TAG" --notes-file notes.md
