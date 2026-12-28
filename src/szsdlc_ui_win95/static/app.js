@@ -262,6 +262,7 @@
         el.remove(); taskBtn?.remove(); WM.list.splice(WM.list.indexOf(w), 1);
         if (WM.active === w) { WM.active = null; focusTop(); }
         o.onclose?.();
+        draftsChanged();
       },
       taskBtn,
     };
@@ -691,6 +692,36 @@
     return w;
   }
 
+  // ---------------------------------------------------------------- drafts
+  // Text typed into an open editor and not saved yet is unsaved work, as an
+  // unsent change is. Each editor registers here when it opens; the tray, Shut
+  // down, the leave-page prompt and the switcher all read this one list.
+  // `el` is what holds the text: a draft counts while it is on the page.
+  const DRAFTS = new Set();
+  function trackDraft({ el, name, dirty, inline = false }) { DRAFTS.add({ pid: S.pid, el, name, dirty, inline }); }
+  function draftsIn(pid = null) {
+    for (const d of DRAFTS) if (!d.el.isConnected) DRAFTS.delete(d);
+    return [...DRAFTS].filter((d) => (pid === null || d.pid === pid) && d.dirty());
+  }
+  const countDrafts = (n) => `${n} draft${n === 1 ? '' : 's'}`;
+  const projectName = (pid) => PROJECTS.find((p) => p.id === pid)?.name || pid;
+  async function showDraft(d) {
+    if (S.pid !== d.pid) await switchProject(d.pid);
+    const w = winOf(d.el);
+    if (!w) return;
+    w.restore(); w.focus(); d.el.focus();
+  }
+  // Repaints what counts drafts, only when the count changed: called on every keystroke.
+  let draftsShown = '';
+  function draftsChanged() {
+    if (!S) return;
+    const now = draftsIn().map((d) => `${d.pid} ${d.name}`).join('\n');
+    if (now === draftsShown) return;
+    draftsShown = now;
+    updateTray(); paintSwitcher();
+  }
+  document.addEventListener('input', () => draftsChanged());
+
   // ----------------------------------------------------------------- edits
   // Every change is one szsdlc operation, called by the viewer's server; the
   // page never writes anything itself. Each carries the hash the page was drawn
@@ -871,7 +902,9 @@
   const unsentHere = () => !!(S && UNSENT.get(S.pid)?.unsent);
   function unsentMenu() {
     const c = UNSENT.get(S.pid) || NOTHING_UNSENT;
-    return [{ head: c.unsent ? 'Unsent changes' : 'No unsent changes' },
+    const open = draftsIn(S.pid);
+    return [...(open.length ? [{ head: 'Drafts, not saved yet' }, ...open.map((d) => ({ label: d.name, icon: 'pencil', title: 'Show this draft', action: () => showDraft(d) })), '-'] : []),
+      { head: c.unsent ? 'Unsent changes' : 'No unsent changes' },
       ...c.edits.map((e) => ({ label: `${e.ref}: ${e.summary}`, title: e.at, action: () => openItem(e.ref) })),
       c.outside ? { label: 'Changes made outside this viewer', disabled: true } : null,
       '-', { label: 'Send changes', icon: 'unsent', action: sendChanges },
@@ -913,6 +946,7 @@
     const ok = h('button', { class: 'btn default', type: 'button', disabled: true,
       onclick: () => { w.close(); edit('set', d.id, { expect: d.hash, values: { status: pick.value }, force: true, reason: why.value.trim() }); } }, 'Move');
     why.addEventListener('input', () => { ok.disabled = !why.value.trim(); });
+    trackDraft({ el: why, name: `Reason for changing ${d.id}'s status`, dirty: () => !!why.value.trim() });
     w.body.append(h('div', { class: 'dialog-body' }, icon('warn', 32), h('div', { class: 'grow', style: { display: 'grid', gap: '6px' } },
       h('p', null, `Moving to a status the workflow does not offer from ${d.status} is recorded as forced, with your reason. A gate still applies.`),
       h('label', { class: 'row', for: pick.id }, h('span', { style: { width: '60px' } }, 'Status:'), pick),
@@ -933,13 +967,15 @@
     const list = h('datalist', { id: uid() }, [...S.tags.keys()].filter((t) => !(d.tags || []).includes(t)).sort().map((t) => h('option', { value: t })));
     const field = h('input', { class: 'field tag-field', type: 'text', list: list.id, placeholder: 'tag', 'aria-label': 'New tag', autocomplete: 'off', spellcheck: 'false' });
     const wrap = h('span', { class: 'tag-add' }, field, list);
-    const restore = () => { if (wrap.isConnected) wrap.replaceWith(btn); };
+    const restore = () => { if (wrap.isConnected) wrap.replaceWith(btn); draftsChanged(); };
     field.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && field.value.trim()) { e.preventDefault(); const tg = field.value.trim().replace(/^#/, ''); restore(); edit('tag', d.id, { expect: d.hash, tags: [tg] }); }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); restore(); btn.focus(); }
     });
-    field.addEventListener('blur', () => setTimeout(restore, 150));
+    // Leaving it empty closes it; text typed is kept, to come back to.
+    field.addEventListener('blur', () => setTimeout(() => { if (!field.value.trim()) restore(); }, 150));
     btn.replaceWith(wrap);
+    trackDraft({ el: field, name: `New tag on ${d.id}`, dirty: () => !!field.value.trim(), inline: true });
     field.focus();
   }
   // Fields: every declared scalar field gets an editor of its kind. A list or
@@ -949,8 +985,11 @@
   function fieldCellEditable(f, d, ctx) {
     const v = d.fields[f.name];
     const dd = h('dd', { class: 'editable' });
-    const show = () => dd.replaceChildren(fieldValue(f, v, ctx), fieldEditable(f, v)
-      ? h('button', { class: 'tbtn icon edit', type: 'button', title: `Edit ${humanize(f.name)}`, 'aria-label': `Edit ${humanize(f.name)}`, onclick: editNow }, icon('pencil')) : null);
+    const show = () => {
+      dd.replaceChildren(fieldValue(f, v, ctx), fieldEditable(f, v)
+        ? h('button', { class: 'tbtn icon edit', type: 'button', title: `Edit ${humanize(f.name)}`, 'aria-label': `Edit ${humanize(f.name)}`, onclick: editNow }, icon('pencil')) : '');
+      draftsChanged();
+    };
     function editNow() {
       let input;
       if (f.enum) input = h('select', { class: 'field' }, f.enum.map((o) => h('option', { value: String(o), selected: String(o) === String(v ?? '') || null }, String(o))));
@@ -964,6 +1003,8 @@
       }
       input.setAttribute('aria-label', humanize(f.name));
       const value = () => (f.kind === 'bool' ? input.checked : input.value.trim());
+      const was = value();
+      trackDraft({ el: input, name: `${humanize(f.name)} of ${d.id}`, dirty: () => value() !== was, inline: true });
       const save = () => {
         const x = value();
         if (x === '' || x === String(v ?? '')) return show();  // szsdlc has no "unset"; nothing changed
@@ -1001,7 +1042,7 @@
     return w;
   }
   addEventListener('beforeunload', (e) => {
-    if ([...UNSENT.values()].some((c) => c.unsent)) { e.preventDefault(); e.returnValue = ''; }
+    if ([...UNSENT.values()].some((c) => c.unsent) || draftsIn().length) { e.preventDefault(); e.returnValue = ''; }
   });
 
   // ------------------------------------------------------------ text editor
@@ -1028,6 +1069,7 @@
     const bCancel = h('button', { class: 'btn', type: 'button', title: 'Cancel (Esc)', onclick: () => w.close() }, 'Cancel');
     w.body.append(h('div', { class: 'editor' }, header, msg, ta, h('div', { class: 'row end' }, bSave, bCancel)));
     const dirty = () => ta.value !== text;
+    trackDraft({ el: ta, name: title, dirty });
     function paint() {
       const before = ta.value.slice(0, ta.selectionStart);
       const line = before.split('\n').length, col = before.length - before.lastIndexOf('\n');
@@ -1065,6 +1107,7 @@
       else if (e.key === 'Escape' && !openMenuEl) { e.preventDefault(); e.stopPropagation(); w.close(); }
     });
     paint();
+    draftsChanged();  // a restored draft counts at once
     ta.focus();
     return w;
   }
@@ -1196,6 +1239,7 @@
     h('div', { class: 'row end' }, ok, cancel));
     w.el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target !== parent && e.target.tagName !== 'SELECT') { e.preventDefault(); run(); } });
     fill();
+    trackDraft({ el: title, name: `Refine ${ref}`, dirty: () => title.value !== plain(r.title) || !!parent.value });
     type.focus();
     return w;
   }
@@ -2528,9 +2572,14 @@
   }
   function shutDown() {
     const unsent = PROJECTS.filter((p) => UNSENT.get(p.id)?.unsent).map((p) => p.name);
-    if (unsent.length) {
-      return messageBox({ title: 'Shut Down', kind: 'warn', text: [`Unsent changes in ${unsent.join(', ')}. They are kept here either way; send them to share them.`],
-        buttons: [{ label: 'Send changes', default: true, action: sendChanges }, { label: 'Not now' }] });
+    const open = draftsIn();
+    if (unsent.length || open.length) {
+      return messageBox({ title: 'Shut Down', kind: 'warn', text: [
+        open.length ? `${countDrafts(open.length)} not saved yet. Closing this tab loses ${open.length === 1 ? 'it' : 'them'}:` : null,
+        open.length ? h('ul', { class: 'draft-list' }, open.map((d) => h('li', null, `${d.name} (${projectName(d.pid)})`))) : null,
+        unsent.length ? `Unsent changes in ${unsent.join(', ')}. They are kept here either way; send them to share them.` : null].filter(Boolean),
+      buttons: [open.length ? { label: open.length === 1 ? 'Show draft' : 'Show first draft', default: true, action: () => showDraft(open[0]) } : null,
+        unsent.length ? { label: 'Send changes', default: !open.length, action: sendChanges } : null, { label: 'Not now' }].filter(Boolean) });
     }
     messageBox({ title: 'Shut Down', kind: 'info', text: [canEdit() ? 'Nothing unsent: every change has been sent.' : 'Nothing to save: this viewer is read-only.',
       SNAP ? 'You can close this tab.' : 'You can close this tab. Stop the local server with Ctrl+C.'] });
@@ -2544,15 +2593,17 @@
     const tray = document.getElementById('tray-schema');
     tray.replaceChildren(icon(schemaFromConfig() ? 'gear' : 'warn'));
     tray.title = schemaFromConfig() ? 'Schema read from szsdlc config' : 'Schema inferred from the store’s files (szsdlc not importable)';
-    // Unsent changes: an icon, and * in the page's title, while there are any.
+    // Unsent changes and drafts: an icon, and * in the page's title, while there are any.
     const c = UNSENT.get(S.pid) || NOTHING_UNSENT;
     const unsent = document.getElementById('tray-unsent');
-    unsent.hidden = !c.unsent;
+    const open = draftsIn(S.pid).length;
+    unsent.hidden = !c.unsent && !open;
     const n = c.edits.length;
-    unsent.title = !c.unsent ? '' : n ? `${n} unsent change${n === 1 ? '' : 's'}${c.outside ? ', and others' : ''}. Click to list or send them.` : 'Unsent changes, made outside this viewer. Click to send them.';
+    const changes = !c.unsent ? '' : n ? `${n} unsent change${n === 1 ? '' : 's'}${c.outside ? ', and others' : ''}. Click to list or send them.` : 'Unsent changes, made outside this viewer. Click to send them.';
+    unsent.title = [open ? `${countDrafts(open)} not saved yet.${changes ? '' : ' Click to list.'}` : '', changes].filter(Boolean).join(' ');
     unsent.setAttribute('aria-label', unsent.title || 'No unsent changes');
     unsent.replaceChildren(icon('unsent'));
-    document.title = `${c.unsent ? '* ' : ''}${S.project.name} - szsdlc Viewer`;
+    document.title = `${c.unsent || open ? '* ' : ''}${S.project.name} - szsdlc Viewer`;
     // szsdlc validate's counts, as it would show them.
     const f = S.findings;
     const found = document.getElementById('tray-findings');
@@ -2620,6 +2671,7 @@
   // not closed, and come back exactly as they were when you switch back.
   async function switchProject(pid, { quiet = false } = {}) {
     if (S && S.pid === pid) return S;
+    const left = S?.pid;
     let ctx;
     try { ctx = await loadProject(pid); } catch (err) {
       messageBox({ kind: 'error', title: 'Cannot open project', text: [`The viewer could not read “${pid}”.`, String(err.message || err)] });
@@ -2633,22 +2685,40 @@
       if (w.taskBtn) w.taskBtn.hidden = away;
     }
     if (WM.active && WM.active.pid !== null && WM.active.pid !== pid) { WM.active.el.classList.remove('active'); WM.active = null; }
-    const sw = document.getElementById('switcher');
-    sw.replaceChildren(icon('computer'), h('span', null, S.project.name), h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'));
-    sw.title = `Project: ${S.project.name} (${PROJECTS.length} open). Click to switch.`;
+    paintSwitcher();
     buildDesktop(); updateTray();
     if (!WM.list.some((w) => w.pid === pid)) { if (innerWidth > 640 || !quiet) openExplorer('project'); } else focusTop();
     setHash(null);
     store.set('project', pid);
     refreshProjectsWindow();
+    if (left) tellHidden(left);
     // Only the project on screen refreshes in the background, so one switched
     // to is brought up to date on arrival (the first one was, by opening it).
     if (booted) scheduler?.arrive();
     return S;
   }
+  // The project on screen, with a pencil while another one holds a draft.
+  function paintSwitcher() {
+    const away = PROJECTS.filter((p) => p.id !== S.pid && draftsIn(p.id).length);
+    const sw = document.getElementById('switcher');
+    sw.replaceChildren(icon('computer'), h('span', null, S.project.name), away.length ? h('span', { class: 'drafts-away' }, icon('pencil')) : '',
+      h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'));
+    sw.title = [`Project: ${S.project.name} (${PROJECTS.length} open). Click to switch.`,
+      ...away.map((p) => `${countDrafts(draftsIn(p.id).length)} in ${p.name}.`)].join(' ');
+  }
+  // Switching away hid `pid`'s windows: say so when one of them holds a draft.
+  function tellHidden(pid) {
+    const hidden = draftsIn(pid).filter((d) => d.el.closest('.elsewhere'));
+    if (!hidden.length) return;
+    const said = `${countDrafts(hidden.length)} in ${projectName(pid)} ${hidden.length === 1 ? 'is' : 'are'} hidden.`;
+    const front = explorerFor(null);
+    if (front) front.setStatus([h('span', null, `${said} `, h('button', { class: 'link', type: 'button', onclick: () => showDraft(hidden[0]) }, 'Show'))]);
+    else messageBox({ title: 'Switch project', text: said, buttons: [{ label: 'Show', action: () => showDraft(hidden[0]) }, { label: 'OK', default: true }] });
+  }
+  const draftNote = (pid) => { const n = draftsIn(pid).length; return n ? ` (${countDrafts(n)})` : ''; };
   function projectMenuItems() {
     return [
-      ...PROJECTS.map((p) => ({ label: `${p.id === S?.pid ? '● ' : ' '}${p.name}`, icon: 'computer', title: p.sdlc_root, action: () => switchProject(p.id) })),
+      ...PROJECTS.map((p) => ({ label: `${p.id === S?.pid ? '● ' : ' '}${p.name}${draftNote(p.id)}`, icon: 'computer', title: p.sdlc_root, action: () => switchProject(p.id) })),
       SNAP ? null : { label: 'Open project…', icon: ['folder'], action: openProjectDialog },
       SNAP || !S ? null : { label: `Refresh ${S.project.name} (F5)`, action: () => refreshProject() },
       canCapture() ? { label: `Capture ${captureNoun()}… (Alt+I)`, icon: 'note', action: () => captureIdea(null) } : null,
@@ -2695,7 +2765,7 @@
   let dragging = false;
   let pendingApply = null;
   function busy() {
-    return !!openMenuEl || dragging || !!document.activeElement?.matches?.('.toolbar input[type="search"]');
+    return !!openMenuEl || dragging || draftsIn(S?.pid).some((d) => d.inline) || !!document.activeElement?.matches?.('.toolbar input[type="search"]');
   }
   function whenIdle(fn) { if (busy()) pendingApply = fn; else { pendingApply = null; fn(); } }
   function flushPending() { if (pendingApply && !busy()) { const fn = pendingApply; pendingApply = null; fn(); } }
