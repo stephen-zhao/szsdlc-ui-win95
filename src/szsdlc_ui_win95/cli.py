@@ -70,6 +70,8 @@ def open_projects(args: argparse.Namespace) -> Registry:
         try:
             registry.add(location, code)
         except ProjectError as err:
+            if not implicit:
+                registry.skip(location, err)
             if not (implicit and registry.projects):
                 print(f"szsdlc-ui-win95: skipped {entry}: {err}", file=sys.stderr)
     return registry

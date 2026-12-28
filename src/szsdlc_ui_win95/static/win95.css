@@ -481,6 +481,11 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .refine-parent { display: grid; gap: 4px; }
 .refine-parent select { width: 100%; }
 
+/* My Projects: what a launch could not open, and why. */
+.skipped { flex: none; max-height: 45%; overflow: auto; margin-top: 6px; }
+.skipped h3 { margin: 0 0 4px; font-size: inherit; }
+.skipped-item { background: var(--win); box-shadow: var(--sunken); padding: 6px 8px; margin-bottom: 4px; overflow-wrap: anywhere; user-select: text; }
+
 /* What is left to finish: an item's findings, on its page and in dialogs (WI-0090) */
 .left { flex: none; max-height: 30%; overflow: auto; display: grid; gap: 4px; padding: 6px 10px; border-block: 1px solid var(--lo); }
 .left-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }

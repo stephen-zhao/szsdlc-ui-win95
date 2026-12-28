@@ -12,7 +12,8 @@ is no second loader to drift from the real one.
 
 ## Install and run
 
-Needs Python 3.12+.
+On Windows there is a [setup program](#on-windows-without-python) that needs no
+Python. Everywhere else, or for the command, Python 3.12+:
 
 ```sh
 pip install zhaostephen-szsdlc-ui-win95     # or: uv tool install zhaostephen-szsdlc-ui-win95
@@ -146,6 +147,39 @@ only when something arrived, and never in the middle of a drag, an open menu or
 typing. It also backs off, up to 15 minutes, while it cannot reach where the
 project is kept.
 
+## On Windows, without Python
+
+For 64-bit Windows 10 or 11. It installs for you alone, so it asks for no
+administrator rights.
+
+1. Download `szsdlc-ui-win95-setup-X.Y.Z.exe` from the newest of the
+   [releases](https://github.com/stephen-zhao/szsdlc-ui-win95/releases).
+2. Run it. The program is not signed yet, so Windows may say **Windows
+   protected your PC**: choose **More info**, then **Run anyway**.
+3. Start **szsdlc Viewer** from the Start menu. It opens in your browser, and
+   an icon beside the clock shows it is running: click it to open the viewer
+   again, or right-click it for **About** and **Quit**. Closing the browser tab
+   does not stop it.
+
+It opens every project szsdlc has recorded on this computer. For any other, use
+File → Open project…. **A project kept in a git repository needs
+[Git for Windows](https://git-scm.com/downloads/win)**; My Projects lists
+whatever could not be opened, with the reason and the fix.
+
+To check the download, compare it with the `.sha256` file beside it. In
+PowerShell, in the download folder, this prints `True` when it arrived intact:
+
+```powershell
+$f = "szsdlc-ui-win95-setup-X.Y.Z.exe"; (Get-FileHash $f).Hash -eq (Get-Content "$f.sha256").Split()[0]
+```
+
+- **Upgrade:** run the newer setup program. It stops the running copy first.
+- **Uninstall:** Settings → Apps. Your projects and szsdlc's records stay.
+- **Its own szsdlc:** the app carries one, and tells you once if the `szsdlc`
+  command on your computer is a different version.
+- **If it does not start:** the log is
+  `%LOCALAPPDATA%\szsdlc-ui-win95\viewer.log`.
+
 ## What it does
 
 - **Editing through szsdlc:** status, tags and fields on an item's page, with
@@ -218,6 +252,10 @@ The same scheme as the other stephen-zhao Python repositories:
 - That run triggers **Publish to PyPI**, which builds the one new tag, checks
   that the tag, the tree's `current_version` and every artifact agree, publishes
   through PyPI trusted publishing, and creates a GitHub pre-release.
+- It also builds the Windows setup program from the same tag, installs,
+  upgrades and uninstalls it on a real Windows (`windows/smoke.py`), and
+  attaches it to the release with its SHA-256. If that part fails, the package
+  is still published; re-run the failed jobs to attach it.
 - To publish an existing tag by hand, run Publish with `workflow_dispatch` and
   name the exact tag.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import socket
+import sys
 import threading
 
 
@@ -16,7 +17,10 @@ class Server:
 
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
         self.socket = socket.socket(family, socket.SOCK_STREAM)
-        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # On Windows SO_REUSEADDR lets a second program share a port in use, so
+        # a busy port would not be refused; exclusive use is what refuses it.
+        option = socket.SO_EXCLUSIVEADDRUSE if sys.platform == "win32" else socket.SO_REUSEADDR
+        self.socket.setsockopt(socket.SOL_SOCKET, option, 1)
         try:
             self.socket.bind((host, port))
             self.socket.listen(128)
@@ -41,9 +45,13 @@ class Server:
         finally:
             self._stopped.set()
 
+    def stop(self) -> None:
+        """Ask the server to stop, without waiting: safe from inside a request, whose response is still sent."""
+        self._server.should_exit = True
+
     def shutdown(self) -> None:
         """Stop serving, and wait until it has."""
-        self._server.should_exit = True
+        self.stop()
         if self._running.is_set():
             self._stopped.wait(10)
 

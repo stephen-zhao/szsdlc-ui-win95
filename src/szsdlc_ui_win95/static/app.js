@@ -74,11 +74,14 @@
   const hub = SNAP ? {
     meta: async () => SNAP.meta || {},
     projects: async () => SNAP.projects,
+    skipped: async () => [],
     open: async () => { throw new Error('A snapshot cannot open more projects.'); },
     refresh: async () => { throw new Error('A snapshot cannot be refreshed.'); },
   } : {
     meta: () => get('meta'),
     projects: () => get('projects'),
+    // Projects this launch could not open, each with its problem and fix.
+    skipped: () => get('projects/skipped'),
     open: (location, assetRoot) => post('projects', { location, asset_root: assetRoot || null }),
     // Take the sdlc backend's latest. Nothing is sent. A 409
     // means unsent changes would be replaced; the caller asks, then sets replace.
@@ -126,6 +129,7 @@
   // Per project: whether it has unsent changes, and the edits this viewer made (GET changes).
   const UNSENT = new Map();
   let PROJECTS = [];
+  let SKIPPED = [];  // projects this launch could not open
   let META = {};
   const typeOf = (row) => S.types.get(row.type);
   const rowsOfType = (prefix) => S.rows.filter((r) => r.type === prefix);
@@ -2742,7 +2746,8 @@
     sw.addEventListener('click', (e) => {
       e.stopPropagation();
       if (openMenuEl?.anchor === sw) return closeMenus();
-      popMenu(sw, [{ head: 'Switch project' }, ...projectMenuItems(), '-', { label: 'Projects…', icon: 'network', action: openProjects }], { above: true });
+      popMenu(sw, [{ head: 'Switch project' }, ...projectMenuItems(), '-',
+        ...(SKIPPED.length ? [{ label: `${notOpened()}…`, icon: 'network', action: openProjects }] : []), { label: 'Projects…', icon: 'network', action: openProjects }], { above: true });
     });
   }
   let projectsWin = null;
@@ -2771,8 +2776,17 @@
         { key: 'location', label: 'Location', get: (p) => p.location || p.sdlc_root }, { key: 'asset_root', label: 'Asset roots', get: (p) => assetRootsOf(p).map((a) => a.exists ? a.path : `${a.path} (missing)`).join(', ') },
       ],
       onOpen: (p) => switchProject(p.id),
-    }));
-    w.setStatus([`${PROJECTS.length} project(s) in this viewer`, S ? `Current: ${S.project.name}` : 'No project open']);
+    }), ...(SKIPPED.length ? [skippedPanel()] : []));
+    w.setStatus([`${PROJECTS.length} project(s) in this viewer`, ...(SKIPPED.length ? [notOpened()] : []), S ? `Current: ${S.project.name}` : 'No project open']);
+  }
+  const notOpened = () => `${SKIPPED.length} project${SKIPPED.length === 1 ? '' : 's'} could not be opened`;
+  // What a launch skipped, and why: without this the project just seems to have vanished.
+  function skippedPanel() {
+    return h('section', { class: 'skipped', 'aria-label': 'Projects that could not be opened' },
+      h('h3', null, notOpened()),
+      SKIPPED.map((p) => h('div', { class: 'skipped-item' },
+        h('b', null, p.name), p.location !== p.name ? h('div', { class: 'muted' }, p.location) : null,
+        h('div', { class: 'bad' }, p.problem), p.fix ? h('div', null, `Fix: ${p.fix}`) : null)));
   }
   function openProjectDialog() {
     const w = openWindow({ title: 'Open Project', dialog: true, width: 440 });
@@ -2788,7 +2802,7 @@
       w.body.querySelectorAll('button, input').forEach((x) => { x.disabled = true; });
       try {
         const p = await hub.open(store.value.trim(), code.value.trim());
-        PROJECTS = await hub.projects();
+        [PROJECTS, SKIPPED] = await Promise.all([hub.projects(), hub.skipped()]);
         w.close();
         await switchProject(p.id);
       } catch (e) {
@@ -2815,7 +2829,7 @@
   async function boot() {
     applyTheme(store.get('theme') || 'system');
     buildStart(); buildSwitcher(); clock();
-    try { [META, PROJECTS] = await Promise.all([hub.meta().catch(() => ({})), hub.projects()]); } catch (err) {
+    try { [META, PROJECTS, SKIPPED] = await Promise.all([hub.meta().catch(() => ({})), hub.projects(), hub.skipped().catch(() => [])]); } catch (err) {
       messageBox({ kind: 'error', title: 'szsdlc Viewer', text: ['The viewer could not reach its local service.', String(err.message || err)] });
       return;
     }

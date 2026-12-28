@@ -164,14 +164,17 @@ class Project:
             return self._refresh_from_backend(replace)
 
     def _refresh_from_backend(self, replace: bool) -> dict:
-        if not replace and locations.has_unsent_changes(self.backend):
+        try:
+            unsent = not replace and locations.has_unsent_changes(self.backend)
+        except sz_errors.SzsdlcError as err:  # the copy cannot be read just now, so nothing is replaced
+            raise ProjectError(err.problem, fix=err.fix) from None
+        if unsent:
             raise UnsentChanges(
                 "This copy has unsent changes. "
                 "Refreshing replaces them with the latest; szsdlc keeps what it replaces.")
         report = locations.refresh(self.backend)
         if not report.ok:
-            raise ProjectError(f"Could not refresh from its sdlc backend: {report.problem}"
-                               + (f" Fix: {report.fix}" if report.fix else ""))
+            raise ProjectError(f"Could not refresh from its sdlc backend: {report.problem}", fix=report.fix or None)
         stamp = self._fingerprint()
         with self._lock:
             # Background refreshes run every minute; when nothing arrived and no

@@ -2,7 +2,7 @@
 
 Inside out: the core (`errors`, `documents`, `locations`, `project`, `edits`,
 `registry`), then `services`, then `web`, then the composition root and the
-interfaces (`server`, `cli`, `export`). A layer imports only layers inside it,
+interfaces (`server`, `cli`, `desktop`, `tray`, `export`). A layer imports only layers inside it,
 and only `web` may import a web framework.
 """
 
@@ -18,7 +18,7 @@ import szsdlc_ui_win95
 PACKAGE = Path(szsdlc_ui_win95.__file__).parent
 CORE = {"errors", "documents", "locations", "project", "edits", "registry"}
 FRAMEWORKS = {"fastapi", "starlette", "uvicorn", "pydantic"}
-OUTER = {"server", "cli", "export", "__main__"}
+OUTER = {"server", "cli", "desktop", "tray", "export", "__main__"}
 
 
 def layer(path: Path) -> str:

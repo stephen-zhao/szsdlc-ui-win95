@@ -50,6 +50,10 @@ class ViewerService:
     def projects(self) -> list[dict]:
         return self.registry.listing()
 
+    def skipped_projects(self) -> list[dict]:
+        """The projects this launch should serve but could not open, and why."""
+        return [skipped.to_dict() for skipped in self.registry.skipped.values()]
+
     def ensure_can_open(self) -> None:
         """Refuse when this viewer was started with --no-open; asked first, before anything is read."""
         if not self.allow_open:
@@ -66,7 +70,7 @@ class ViewerService:
             pid = self.registry.add(where, Path(asset_root) if asset_root else None, persist=True)
         except ProjectError as err:
             raise Invalid("Cannot open that project", str(err),
-                          fix="Give a folder on this computer that holds a szsdlc project, or where one "
+                          fix=err.fix or "Give a folder on this computer that holds a szsdlc project, or where one "
                               "is kept, such as https://host/org/repo.git.") from None
         return self.registry.summary(pid, self.registry.get(pid))
 
@@ -86,7 +90,7 @@ class ViewerService:
             raise Conflict("Unsent changes would be replaced", str(err),
                            fix="Refresh anyway to replace them, or send them first.") from None
         except ProjectError as err:
-            raise Invalid("Cannot refresh", str(err)) from None
+            raise Invalid("Cannot refresh", str(err), fix=err.fix) from None
         return {**result, "project": self.registry.summary(pid, project)}
 
     # -- one project's reads --------------------------------------------------

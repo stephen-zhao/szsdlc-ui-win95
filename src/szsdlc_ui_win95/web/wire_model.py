@@ -29,6 +29,18 @@ class ListProjectsResponse(RootModel[list[ProjectSummary]]):
     """Every project this viewer serves."""
 
 
+class SkippedProject(BaseModel):
+    """A project this launch should serve but could not open."""
+    name: str
+    location: str
+    problem: str
+    fix: str | None = None
+
+
+class ListSkippedProjectsResponse(RootModel[list[SkippedProject]]):
+    """Every project that did not open, and why."""
+
+
 class OpenProjectRequest(BaseModel):
     """A folder on this computer, or where a backend keeps a project."""
     model_config = ConfigDict(extra="ignore")
@@ -158,6 +170,10 @@ class RefineResponse(EditResponse):
     link: dict | None = None
     #: szsdlc's refusal of the parent link, as data: the new entity stays.
     link_refusal: dict | None = None
+
+
+class QuitResponse(BaseModel):
+    quitting: bool
 
 
 class SendResponse(BaseModel):

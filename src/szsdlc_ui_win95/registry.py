@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import sys
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -24,11 +25,28 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-") or "project"
 
 
+@dataclass(frozen=True)
+class Skipped:
+    """A project that should have opened and did not: shown beside the others, or it would seem to have vanished."""
+    name: str
+    #: Fit to show: credentials masked.
+    location: str
+    problem: str
+    fix: str | None
+    #: Its entry in the projects file, kept so that saving does not forget it.
+    entry: dict | None = None
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "location": self.location, "problem": self.problem, "fix": self.fix}
+
+
 class Registry:
     def __init__(self, excludes=(), projects_file: Path | None = None):
         self.excludes = tuple(excludes)
         self.projects_file = projects_file
         self.projects: dict[str, Project] = {}
+        #: What did not open, by the key `add` looks a location up with.
+        self.skipped: dict[str, Skipped] = {}
         self._lock = threading.Lock()
 
     def add(self, location, asset_root=None, persist: bool = False) -> str:
@@ -40,8 +58,7 @@ class Registry:
         two projects can share a project sdlc store dir (one clone, two
         subdirectories), so that never decides it.
         """
-        text = str(location).strip()
-        key = text if locations.is_remote(text) else str(Path(text).expanduser().resolve())
+        key = _key(location)
         if asset_root is not None:
             asset_root = Path(asset_root).expanduser().resolve()
             if not asset_root.is_dir():
@@ -49,8 +66,11 @@ class Registry:
         with self._lock:
             for pid, p in self.projects.items():
                 if key in (p.location, str(p.start), str(p.sdlc_root)):
+                    self.skipped.pop(key, None)
                     return pid
             project = Project(key, asset_root, self.excludes)
+            for opened in (key, str(project.sdlc_root)):
+                self.skipped.pop(opened, None)
             for pid, p in self.projects.items():
                 if p.sdlc_root == project.sdlc_root:
                     return pid
@@ -62,6 +82,15 @@ class Registry:
         if persist:
             self.save()
         return pid
+
+    def skip(self, location, err: ProjectError, *, name: str | None = None, entry: dict | None = None) -> None:
+        """Record a project that could not be opened. One in the projects file keeps its entry there."""
+        key = _key(location)
+        shown = locations.display(key)
+        with self._lock:
+            known = self.skipped.get(key)
+            self.skipped[key] = Skipped(name or shown, shown, str(err), err.fix,
+                                        entry or (known.entry if known else None))
 
     def get(self, pid: str) -> Project | None:
         return self.projects.get(pid)
@@ -98,6 +127,7 @@ class Registry:
             try:
                 self.add(store.project_sdlc_root)
             except ProjectError as err:
+                self.skip(store.project_sdlc_root, err, name=locations.store_name(store.project_sdlc_store_dir))
                 print(f"  skipped recorded project sdlc store {store.project_sdlc_root}: {err}", file=sys.stderr)
 
     def load(self) -> None:
@@ -106,11 +136,15 @@ class Registry:
         data = yaml.safe_load(self.projects_file.read_text(encoding="utf-8")) or []
         for entry in data if isinstance(data, list) else []:
             entry = entry if isinstance(entry, dict) else {"location": entry}
+            where = entry.get("location") or entry.get("store")  # `store` is the 0.1 spelling
+            if not where:
+                print(f"  skipped an entry in {self.projects_file}: it names no location", file=sys.stderr)
+                continue
             try:
-                where = entry.get("location") or entry["store"]  # `store` is the 0.1 spelling
                 assets = entry.get("asset_root") or entry.get("code_root")  # `code_root` is the 0.1 spelling
                 self.add(where, Path(assets) if assets else None)
-            except (KeyError, ProjectError) as err:
+            except ProjectError as err:
+                self.skip(where, err, entry=entry)
                 print(f"  skipped a project in {self.projects_file}: {err}", file=sys.stderr)
 
     def save(self) -> None:
@@ -121,5 +155,13 @@ class Registry:
         rows = [{"location": p.location if p.remote else str(p.start),
                  **({"asset_root": str(p.asset_root_override)} if p.asset_root_override else {})}
                 for p in self.projects.values()]
+        # One that did not open this time (git missing, a drive not mounted) is still the person's.
+        rows += [skipped.entry for skipped in self.skipped.values() if skipped.entry]
         self.projects_file.parent.mkdir(parents=True, exist_ok=True)
         self.projects_file.write_text(yaml.safe_dump(rows, sort_keys=False), encoding="utf-8")
+
+
+def _key(location) -> str:
+    """What tells one location from another: the text of a remote one, the resolved path of a folder."""
+    text = str(location).strip()
+    return text if locations.is_remote(text) else str(Path(text).expanduser().resolve())
