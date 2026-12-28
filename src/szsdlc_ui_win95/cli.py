@@ -10,6 +10,7 @@ from pathlib import Path
 import szsdlc
 
 from . import __version__, export
+from .agent import AgentError, connect
 from .project import ProjectError
 from .registry import Registry
 from .server import make_server
@@ -37,6 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-open", action="store_true", help="refuse File > Open project from the browser")
     ap.add_argument("--read-only", action="store_true",
                     help="refuse every edit; the viewer then never changes a record")
+    ap.add_argument("--agent", nargs="?", const="", metavar="CLAUDE",
+                    help="turn on agentic actions, run by Claude Code on this computer as whoever is signed in to it; "
+                         "CLAUDE names its program (default: the Agent SDK's own). Needs the [agent] extra")
     ap.add_argument("--host", default="127.0.0.1", help="interface to bind (default: loopback only)")
     ap.add_argument("--port", type=int, default=8095, help="port (0 picks a free one; default 8095)")
     ap.add_argument("--open", action="store_true", help="open a browser once serving")
@@ -79,6 +83,12 @@ def open_projects(args: argparse.Namespace) -> Registry:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        # Before the projects, which can take a while to open. A snapshot has no actions at all.
+        assistant = connect(args.agent) if args.agent is not None and not args.export else None
+    except AgentError as err:
+        print(f"szsdlc-ui-win95: {err}", file=sys.stderr)
+        return 2
     registry = open_projects(args)
 
     if args.export:
@@ -91,7 +101,7 @@ def main(argv=None) -> int:
 
     try:
         server = make_server(registry, args.host, args.port, allow_open=not args.no_open,
-                             read_only=args.read_only, verbose=args.verbose)
+                             read_only=args.read_only, verbose=args.verbose, assistant=assistant)
     except OSError as err:
         print(f"szsdlc-ui-win95: cannot listen on {args.host}:{args.port}: {err.strerror or err}. "
               "Try --port 0 for any free port.", file=sys.stderr)
@@ -103,7 +113,10 @@ def main(argv=None) -> int:
         print(f"  {pid:<24} {p.sdlc_root}  ({len(p.store_model)} entities; asset root: {p.asset_root or 'none'})")
         if p.update_warning:
             print(f"  {'':<24} note: {p.update_warning}")
-    print(f"  serving {url}  ({'read-only' if args.read_only else 'editing through szsdlc'}; Ctrl-C to stop)")
+    mode = "read-only" if args.read_only else "editing through szsdlc"
+    if assistant:
+        mode += ", so agentic actions stay off" if args.read_only else ", agentic actions on"
+    print(f"  serving {url}  ({mode}; Ctrl-C to stop)")
     if args.open:
         webbrowser.open(url)
     try:

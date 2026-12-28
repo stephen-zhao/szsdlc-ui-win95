@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import io
 import os
+import stat
+import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -89,3 +91,15 @@ def project(tmp_path) -> Path:
     szsdlc(root, "capture", "maybe a dark scheme")
     szsdlc(root, "render")
     return root
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """An executable `claude` that runs the stub, and the path of the log it writes."""
+    exe = tmp_path / "claude"
+    stub = Path(__file__).with_name("stub_claude.py")
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{stub}" "$@"\n', encoding="utf-8")
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    log = tmp_path / "stub.json"
+    monkeypatch.setenv("STUB_LOG", str(log))
+    return exe, log

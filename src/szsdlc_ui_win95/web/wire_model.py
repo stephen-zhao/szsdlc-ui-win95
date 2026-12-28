@@ -23,6 +23,8 @@ class MetaResponse(BaseModel):
     version: str
     szsdlc_version: str
     readonly: bool
+    #: Whether agentic actions (✦) can be used: an agent is configured, and editing is on.
+    agentic: bool
 
 
 class ListProjectsResponse(RootModel[list[ProjectSummary]]):

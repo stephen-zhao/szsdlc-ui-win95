@@ -7,6 +7,11 @@ with, and every answer it got, goes to the JSON file named by $STUB_LOG.
 
 A reply (`--resume <id>`) proposes a second, retitled item, so a test can
 tell a resumed turn from a fresh one.
+
+What it proposes fits the tool: `{title, tags}`, or a list of `items` when the
+tool's schema asks for one, of the type $STUB_TYPE names (default: the first
+the schema allows). $STUB_FAIL makes it fail as Claude Code does when it is not
+signed in; $STUB_HANG makes it never answer. The log is optional.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 
 SESSION = "stub-session-1"
 log: dict = {"argv": sys.argv[1:], "answers": []}
@@ -55,15 +61,28 @@ def turn(resumed: bool) -> None:
     mcp("notifications/initialized", {}, None)
     tools = mcp("tools/list", {}, 2)
     log["tools"] = tools
-    name = tools["response"]["mcp_response"]["result"]["tools"][0]["name"]
-    mcp("tools/call", {"name": name, "arguments": {"tags": "not-a-list"}}, 3)
+    tool = tools["response"]["mcp_response"]["result"]["tools"][0]
     title = "Retitled after the reply" if resumed else "Refine with an agent"
-    mcp("tools/call", {"name": name, "arguments": {"title": title}}, 4)
+    wrong, right = {"tags": "not-a-list"}, {"title": title}
+    if "items" in tool["inputSchema"]["properties"]:
+        types = tool["inputSchema"]["properties"]["items"]["items"]["properties"]["type"]["enum"]
+        item = {"type": os.environ.get("STUB_TYPE", types[0]), "title": title,
+                "body": f"{title}.\n\n## Done when\n\nIt is."}
+        wrong, right = {"items": [{**item, "type": "no such type"}]}, {"items": [item]}
+    mcp("tools/call", {"name": tool["name"], "arguments": wrong}, 3)
+    mcp("tools/call", {"name": tool["name"], "arguments": right}, 4)
     ask({"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "rm -rf /"}, "tool_use_id": "tu_1"})
     send({"type": "assistant", "session_id": SESSION,
           "message": {"role": "assistant", "model": "stub", "content": [{"type": "text", "text": f"Proposed: {title}"}]}})
     send({"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 0, "is_error": False,
           "num_turns": 1, "session_id": SESSION})
+
+
+def fail(why: str) -> None:
+    send({"type": "assistant", "session_id": SESSION,
+          "message": {"role": "assistant", "model": "stub", "content": [{"type": "text", "text": why}]}})
+    send({"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 0, "is_error": True,
+          "num_turns": 1, "session_id": SESSION, "result": why})
 
 
 def main() -> None:
@@ -78,10 +97,16 @@ def main() -> None:
                     log.setdefault("other_requests", []).append(sub)
             elif msg.get("type") == "user":
                 log["user"] = msg["message"]["content"]
-                turn(resumed)
+                if os.environ.get("STUB_HANG"):
+                    time.sleep(60)
+                elif os.environ.get("STUB_FAIL"):
+                    fail(os.environ["STUB_FAIL"])
+                else:
+                    turn(resumed)
     finally:
-        with open(os.environ["STUB_LOG"], "w", encoding="utf-8") as fh:
-            json.dump(log, fh)
+        if os.environ.get("STUB_LOG"):
+            with open(os.environ["STUB_LOG"], "w", encoding="utf-8") as fh:
+                json.dump(log, fh)
 
 
 if __name__ == "__main__":

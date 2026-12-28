@@ -8,31 +8,17 @@ the model is missing. This proves the wiring with no model and no key.
 from __future__ import annotations
 
 import json
-import stat
-import sys
-from pathlib import Path
+import time
 
 import pytest
 
 pytest.importorskip("claude_agent_sdk")
 
-from agent_gateway import Assistant, Call, ProposalTool  # noqa: E402
+from agent_gateway import Assistant, AssistantError, Call, ProposalTool  # noqa: E402
 
-STUB = Path(__file__).with_name("stub_claude.py")
 SCHEMA = {"type": "object", "required": ["title"], "additionalProperties": False,
           "properties": {"title": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}}
 TOOL = ProposalTool("propose_items", "Propose the items.", SCHEMA)
-
-
-@pytest.fixture
-def claude(tmp_path, monkeypatch):
-    """An executable `claude` that runs the stub, and the path of the log it writes."""
-    exe = tmp_path / "claude"
-    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{STUB}" "$@"\n', encoding="utf-8")
-    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
-    log = tmp_path / "stub.json"
-    monkeypatch.setenv("STUB_LOG", str(log))
-    return exe, log
 
 
 def test_a_turn_runs_end_to_end_through_the_sdk(claude):
@@ -84,3 +70,19 @@ def test_a_reply_resumes_the_session(claude):
     argv = json.loads(log.read_text(encoding="utf-8"))["argv"]
     assert "--resume=stub-session-1" in argv or argv[argv.index("--resume") + 1] == "stub-session-1"
     assert turn.calls == [Call("propose_items", {"title": "Retitled after the reply"})]
+
+
+def test_a_turn_that_takes_too_long_is_stopped(claude, monkeypatch):
+    exe, _ = claude
+    monkeypatch.setenv("STUB_HANG", "1")
+    began = time.monotonic()
+    with pytest.raises(AssistantError, match="stopped after 1 seconds"):
+        Assistant(cli_path=str(exe), timeout=1).turn("Be brief.", "x", [TOOL])
+    assert time.monotonic() - began < 30, "it does not wait for the program"
+
+
+def test_a_failed_turn_says_why(claude, monkeypatch):
+    exe, _ = claude
+    monkeypatch.setenv("STUB_FAIL", "Not logged in")
+    turn = Assistant(cli_path=str(exe)).turn("Be brief.", "x", [TOOL])
+    assert turn.is_error and turn.text == "Not logged in" and turn.calls == []

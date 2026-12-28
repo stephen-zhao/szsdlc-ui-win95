@@ -92,15 +92,17 @@ class Assistant:
     """Runs turns of a locked-down Claude Code session.
 
     `cli_path` names the `claude` binary (default: the one the SDK finds).
+    A turn that takes longer than `timeout` seconds is stopped, and is an error.
     `client_factory` builds the SDK client from options; tests replace it.
     """
 
     def __init__(self, *, cli_path: str | None = None, model: str | None = None, max_turns: int = 6,
-                 cwd: str | None = None, client_factory: Callable[[Any], Any] | None = None):
+                 cwd: str | None = None, timeout: float = 300, client_factory: Callable[[Any], Any] | None = None):
         self.cli_path = cli_path
         self.model = model
         self.max_turns = max_turns
         self.cwd = cwd
+        self.timeout = timeout
         self._client_factory = client_factory
 
     def options(self, instructions: str, recorder: Recorder, session: str | None = None) -> Any:
@@ -143,15 +145,20 @@ class Assistant:
         texts: list[str] = []
         result: Any = None
         try:
-            await client.connect()
-            await client.query(message)
-            async for msg in client.receive_response():
-                if isinstance(msg, AssistantMessage):
-                    texts += [b.text for b in msg.content if isinstance(b, TextBlock)]
-                elif isinstance(msg, ResultMessage):
-                    result = msg
+            async with asyncio.timeout(self.timeout) as limit:
+                await client.connect()
+                await client.query(message)
+                async for msg in client.receive_response():
+                    if isinstance(msg, AssistantMessage):
+                        texts += [b.text for b in msg.content if isinstance(b, TextBlock)]
+                    elif isinstance(msg, ResultMessage):
+                        result = msg
         except AssistantError:
             raise
+        except TimeoutError as exc:
+            if limit.expired():
+                raise AssistantError(f"The turn was stopped after {self.timeout:g} seconds.") from exc
+            raise AssistantError(f"{type(exc).__name__}: {exc}") from exc
         except Exception as exc:  # the SDK's own errors: CLI not found, process failed, bad JSON
             raise AssistantError(f"{type(exc).__name__}: {exc}") from exc
         finally:
@@ -161,6 +168,9 @@ class Assistant:
                 pass
         if result is None:
             raise AssistantError("The turn ended without a result.")
+        if result.is_error and not any(t.strip() for t in texts):
+            # Nothing was said, so what went wrong is all there is to say.
+            texts = [*(result.errors or []), result.result or ""]
         return Turn(session=result.session_id, text="\n\n".join(t for t in texts if t.strip()),
                     calls=recorder.calls, is_error=bool(result.is_error))
 

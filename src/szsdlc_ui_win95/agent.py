@@ -1,0 +1,69 @@
+"""Wires the agent gateway into the viewer: part of the composition root, loaded only for `--agent`.
+
+The services define the assistant they need and the gateway knows nothing of the
+viewer, so this is where the two meet. It stays out of `server`, which the
+desktop app bundles without the `[agent]` extra.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from .services import Assistant, ProposalTool, Turn, Unavailable
+
+EXTRA = "zhaostephen-szsdlc-ui-win95[agent]"
+
+
+class AgentError(Exception):
+    """`--agent` was asked for and cannot work here."""
+
+
+class GatewayAssistant:
+    """The services' `Assistant`, over an `agent_gateway.Assistant`."""
+
+    def __init__(self, gateway: Any):
+        self.gateway = gateway
+
+    def turn(self, instructions: str, message: str, tool: ProposalTool, session: str | None = None) -> Turn:
+        import agent_gateway
+
+        proposal = agent_gateway.ProposalTool(tool.name, tool.description, tool.schema)
+        try:
+            got = self.gateway.turn(instructions, message, [proposal], session)
+        except agent_gateway.AssistantError as err:
+            raise _unavailable(str(err)) from err
+        proposals = [call.input for call in got.calls]
+        if got.is_error and not proposals:  # a turn cut short after it proposed is still a draft
+            raise _unavailable(got.text)
+        return Turn(got.session, got.text, proposals)
+
+
+def _unavailable(why: str) -> Unavailable:
+    return Unavailable("The agent did not answer", why.strip() or "Its turn failed without a reason.",
+                       fix="Check that the agent runs and is signed in on the viewer's computer, then try again.")
+
+
+def connect(claude: str = "") -> Assistant:
+    """The assistant behind `--agent [CLAUDE]`; the Agent SDK's own `claude` when none is named.
+
+    Checks what can be checked without running a turn, so a mistake is said at
+    start and not in the middle of someone's work. Being signed in is not
+    checked: only a turn, which costs, would tell.
+    """
+    try:
+        import claude_agent_sdk  # noqa: F401
+
+        import agent_gateway
+    except ImportError as err:
+        raise AgentError(f"--agent needs the agent extra ({err}). Install it: "
+                         f"uv tool install '{EXTRA}', or pip install '{EXTRA}'.") from err
+    path = None
+    if claude:
+        found = shutil.which(Path(claude).expanduser())
+        if found is None:
+            raise AgentError(f"--agent {claude}: not a program that can be run. To serve a project and use the "
+                             "default agent, name the project first, or write -- between them.")
+        path = str(Path(found).absolute())
+    return GatewayAssistant(agent_gateway.Assistant(cli_path=path))

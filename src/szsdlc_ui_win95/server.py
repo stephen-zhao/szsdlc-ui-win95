@@ -2,7 +2,7 @@
 
 Routes (every project route is scoped by project id):
 
-    GET  /api/meta                       viewer and szsdlc versions
+    GET  /api/meta                       viewer and szsdlc versions, and whether editing and agentic actions are on
     GET  /api/projects                   the projects this viewer serves
     GET  /api/projects/skipped           the ones it could not open, and why
     POST /api/projects  {location, asset_root?}  open a project: a folder here or a repository
@@ -43,6 +43,11 @@ Writes: an edit is one szsdlc operation, called in-process (`edits.py`), never a
 file write, and passes the content hash the page was drawn from, so a change made
 since is refused (409) rather than overwritten. `--read-only` refuses every edit
 (403); opening and refreshing never change a record, so they stay.
+
+Agentic actions (✦): off unless an `assistant` is given, as `--agent` does
+(`agent.py`). It can only propose: a draft changes nothing, and what a person
+reviewed is applied as edits like any other. The agent runs as whoever is signed
+in on this computer, so anyone who can reach the viewer can spend their usage.
 """
 
 from __future__ import annotations

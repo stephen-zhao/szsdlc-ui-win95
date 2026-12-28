@@ -66,7 +66,7 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
     # -- reads ---------------------------------------------------------------
     @read("/api/meta", response_model=MetaResponse)
     def meta():
-        return send_json(service.meta())
+        return send_json({**service.meta(), "agentic": assist.available})
 
     @read("/api/projects", response_model=ListProjectsResponse)
     def list_projects():

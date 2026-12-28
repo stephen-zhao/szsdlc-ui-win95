@@ -18,7 +18,7 @@ import szsdlc_ui_win95
 PACKAGE = Path(szsdlc_ui_win95.__file__).parent
 CORE = {"errors", "documents", "locations", "project", "edits", "registry"}
 FRAMEWORKS = {"fastapi", "starlette", "uvicorn", "pydantic"}
-OUTER = {"server", "cli", "desktop", "tray", "export", "__main__"}
+OUTER = {"agent", "server", "cli", "desktop", "tray", "export", "__main__"}
 
 
 def layer(path: Path) -> str:
