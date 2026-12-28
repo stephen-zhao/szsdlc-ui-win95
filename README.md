@@ -106,6 +106,17 @@ writes to a project.
   change, takes a scheduled item off the roadmap, and keeps the reason with
   the item.
 
+- **Schedule:** an item its project requires on a roadmap, and that is on
+  none, offers **Schedule…**: pick the horizon and the position (and the
+  roadmap, when there are several).
+
+**An edit is never blocked for what it leaves to finish.** The status menu says
+when a move will leave an item to be scheduled ("needs a roadmap slot"), and
+the item's page lists its `szsdlc validate` findings under the header, the ones
+the last change left first, each with a button for its next step or szsdlc's
+own fix. Send changes names the project's errors before sending, and still
+sends them.
+
 Every edit is one of szsdlc's own operations, so a gate refuses exactly as the
 CLI would, with its remedy, and nothing is written. Each edit names the version
 of the item it was made on. If the item changed since (an agent, the CLI, a
@@ -210,7 +221,8 @@ or `/api/openapi.json` on a running viewer for the API described. The centrepiec
 workflow (states with `terminal`, `abandoned` and gates), artifacts, derived
 attributes and relations, as szsdlc resolved them.
 
-Edits are `POST /api/p/<project>/entities/<ref>/set`, `…/tag` and `…/untag`, each
+Edits are `POST /api/p/<project>/entities/<ref>/set`, `…/tag`, `…/untag` and
+`…/schedule`, each
 with the item's `hash` as `expect`, and `POST /api/p/<project>/send`. They need
 the launch token in the page, like every write. A refusal is
 `application/problem+json` with szsdlc's own refusal as data under `refusal`:

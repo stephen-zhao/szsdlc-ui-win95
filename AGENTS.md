@@ -59,6 +59,26 @@ and capture rather than discuss and forget.
 5. **No build step.** The frontend stays plain HTML, CSS and JS. Third-party
    code is vendored with its licence, never fetched at runtime.
 
+## Pull requests that touch the UI show it
+
+- **A PR that changes the UI shows before and after screenshots** of each
+  change: the same screen, window size and data on `main` and on the branch,
+  side by side or one above the other.
+- **A PR that adds something to the UI shows screenshots of what it adds:**
+  each new window, dialog, control, menu or state (empty, error, refused) a
+  person can reach.
+- **How:** take them with Playwright (preinstalled in cloud sessions) against a
+  throwaway project, never a real store, at `deviceScaleFactor: 2` and a
+  stated viewport (1366×860 unless the change is about size). Commit the PNGs
+  to the PR branch under `.github/pr-screenshots/<branch>/`, embed them in the
+  PR description by their commit-SHA URL
+  (`https://raw.githubusercontent.com/stephen-zhao/szsdlc-ui-win95/<sha>/.github/pr-screenshots/<branch>/<name>.png`),
+  which keeps working after the files go, then delete the folder in the PR's
+  last commit so `main` never carries them. Name each image for what it shows
+  (`tray-menu-before.png`, `tray-menu-after.png`).
+- A PR with no visible change (server only, tests, refactors that render the
+  same) says so in its description instead.
+
 ## Layers and naming (standard practice)
 
 These apply to new code now, and existing code moves to them gradually.

@@ -196,6 +196,16 @@ class ViewerService:
         result = _through_szsdlc(lambda: project.edits.drop(ref, reason, expect=expect))
         return self._after_edit(project, result)
 
+    def schedule(self, pid: str, ref: str, *, horizon: str, expect: str, roadmap: str | None = None,
+                 after: str | None = None, top: bool = False) -> dict:
+        """Place an item on a roadmap through `szsdlc schedule`, refused if it changed since `expect`."""
+        project = self._editable(pid)
+        if roadmap is not None and roadmap not in project.cfg.roadmaps:
+            raise Invalid("No such roadmap", f"This project has no roadmap `{roadmap}`.")
+        result = _through_szsdlc(lambda: project.edits.schedule(ref, horizon, expect=expect, roadmap=roadmap,
+                                                                after=after, top=top))
+        return self._after_edit(project, result, result.entity)
+
     def send(self, pid: str) -> dict:
         """Send unsent changes, once, through `szsdlc sync`: one record for all of them."""
         project = self._editable(pid)
@@ -216,9 +226,9 @@ class ViewerService:
         self.ensure_can_edit()
         return self.known(pid)
 
-    def _after_edit(self, project, result) -> dict:
+    def _after_edit(self, project, result, ref: str | None = None) -> dict:
         """The post-state: the operation's result, the item as it is now, what is unsent, the finding counts."""
-        found = project.entity(result.id) or {}
+        found = project.entity(ref or result.id) or {}
         try:
             counts = project.edits.findings(limit=1)  # the counts cover every finding
             findings = {"errors": counts["errors"], "warnings": counts["warnings"]}
