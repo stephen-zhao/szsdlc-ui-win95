@@ -18,11 +18,14 @@ dynamic = ["version"]
 dependencies = [
     "fastapi>=0.165.0",
     "uvicorn>=0.54.0",
-    "zhaostephen-szsdlc>=0.2.21",
+    "zhaostephen-szsdlc>=0.2.29",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-cov>=5.0"]
+# Agentic actions (✦): the agent gateway drives Claude Code through the Agent
+# SDK. A viewer-only install leaves this out, and every ✦ action stays hidden.
+agent = ["claude-agent-sdk>=0.2.205", "jsonschema>=4.20"]
 # The desktop app's tray icon. The Windows installer is built with it; nothing
 # else needs it.
 windows = [
@@ -56,7 +59,9 @@ Tracker = "https://github.com/stephen-zhao/szsdlc-szsdlc"
 path = "src/szsdlc_ui_win95/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/szsdlc_ui_win95"]
+# agent_gateway is its own package, kept free of szsdlc and of the viewer, so
+# it can leave for a repository of its own (WI-0089).
+packages = ["src/szsdlc_ui_win95", "src/agent_gateway"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/", "tests/", "README.md", "LICENSE", "AGENTS.md"]

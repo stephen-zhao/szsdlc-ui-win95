@@ -11,21 +11,24 @@ from __future__ import annotations
 import json
 import secrets
 from http import HTTPStatus
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 from urllib.parse import urlparse
 
 from fastapi import Request
 from pydantic import BaseModel, ValidationError
 
 from .map_responses import Refused, problem
-from .wire_model import (CaptureRequest, DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, ScheduleRequest,
-                         SetRequest, TagRequest)
+from .wire_model import (AssistApplyRequest, AssistItem, AssistRefineRequest, AssistReplyRequest, CaptureRequest,
+                         DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, ScheduleRequest, SetRequest,
+                         TagRequest)
 
-MAX_BODY = 65536
+#: KiB. A whole draft holds the text of several items, so its routes take more than one edit does.
+MAX_BODY = 64
+MAX_DRAFT = 1024
 
 
-def write_guard(allowed_hosts: frozenset[str], token: str) -> Callable[[Request], Any]:
-    """The dependency every write takes: same origin, this launch's token, a small JSON body. In that order."""
+def write_guard(allowed_hosts: frozenset[str], token: str, limit: int = MAX_BODY) -> Callable[[Request], Any]:
+    """The dependency every write takes: same origin, this launch's token, a JSON body of up to `limit` KiB, in order."""
     async def write_body(request: Request) -> dict:
         origin = request.headers.get("origin")
         if origin and urlparse(origin).hostname not in allowed_hosts:
@@ -34,11 +37,11 @@ def write_guard(allowed_hosts: frozenset[str], token: str) -> Callable[[Request]
         if not secrets.compare_digest(request.headers.get("x-viewer-token", ""), token):
             raise Refused(problem(HTTPStatus.FORBIDDEN, "Missing launch token",
                                   "Reload the viewer page to pick up this launch's token."))
-        too_large = problem(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Body too large", "Bodies are limited to 64 KiB.")
-        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+        too_large = problem(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Body too large", f"Bodies are limited to {limit} KiB.")
+        if int(request.headers.get("content-length") or 0) > limit * 1024:
             raise Refused(too_large)
         raw = await request.body()
-        if len(raw) > MAX_BODY:
+        if len(raw) > limit * 1024:
             raise Refused(too_large)
         try:
             body = json.loads(raw or b"{}")
@@ -122,3 +125,25 @@ def schedule_args(body: dict) -> dict:
     asked = validated(ScheduleRequest, body)
     return {"horizon": asked.horizon, "expect": asked.expect, "roadmap": asked.roadmap, "after": asked.after,
             "top": asked.top}
+
+
+def _items(asked: Sequence[AssistItem]) -> list[dict]:
+    return [item.model_dump() for item in asked]
+
+
+def assist_refine_args(body: dict) -> dict:
+    """An assisted Refine body as the service's keyword arguments."""
+    asked = validated(AssistRefineRequest, body)
+    return {"note": asked.note, "items": None if asked.items is None else _items(asked.items)}
+
+
+def assist_reply_args(body: dict) -> dict:
+    """A reply to a draft as the service's keyword arguments."""
+    asked = validated(AssistReplyRequest, body)
+    return {"message": asked.message, "items": None if asked.items is None else _items(asked.items)}
+
+
+def assist_apply_args(body: dict) -> dict:
+    """An Apply body as the service's keyword arguments."""
+    asked = validated(AssistApplyRequest, body)
+    return {"ref": asked.ref, "items": _items(asked.items), "expect": asked.expect}

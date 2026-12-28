@@ -38,3 +38,7 @@ class Stale(ServiceError):
 
 class Rejected(ServiceError):
     """Well formed, but a gate or workflow rule declines it."""
+
+
+class Unavailable(ServiceError):
+    """Something this depends on, outside the viewer, did not answer."""
