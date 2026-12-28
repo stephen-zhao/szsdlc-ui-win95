@@ -42,15 +42,16 @@ class GatewayAssistant:
 
 def _unavailable(why: str) -> Unavailable:
     return Unavailable("The agent did not answer", why.strip() or "Its turn failed without a reason.",
-                       fix="Check that the agent runs and is signed in on the viewer's computer, then try again.")
+                       fix="Check that the agent runs on the viewer's computer and has its credentials there, then try again.")
 
 
 def connect(claude: str = "") -> Assistant:
     """The assistant behind `--agent [CLAUDE]`; the Agent SDK's own `claude` when none is named.
 
     Checks what can be checked without running a turn, so a mistake is said at
-    start and not in the middle of someone's work. Being signed in is not
-    checked: only a turn, which costs, would tell.
+    start and not in the middle of someone's work. Its credentials are not
+    checked: only a turn, which costs, would tell. They are its own business,
+    never asked for, read or passed on here.
     """
     try:
         import claude_agent_sdk  # noqa: F401

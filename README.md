@@ -44,6 +44,7 @@ szsdlc-ui-win95 --projects-file ~/.config/szsdlc/viewer.yml   # remembered proje
 szsdlc-ui-win95 ~/code/app --export app.html          # one self-contained HTML snapshot
 szsdlc-ui-win95 --port 0                              # any free port
 szsdlc-ui-win95 --read-only                           # look, never edit
+szsdlc-ui-win95 --agent                               # with agentic actions (✦), see below
 ```
 
 A project can be opened from **any location, whatever backend keeps it**: on
@@ -147,6 +148,64 @@ only when something arrived, and never in the middle of a drag, an open menu or
 typing. It also backs off, up to 15 minutes, while it cannot reach where the
 project is kept.
 
+## Agentic actions (✦)
+
+Off unless you turn them on. **✦ marks every action that an agent does part
+of**; everything without it is plain szsdlc.
+
+**✦ Refine…**, beside Refine… on an idea's page and right-click menu, has an
+agent draft the work an idea should become:
+
+1. Say what you want from it, or nothing, and press **✦ Draft**. A draft can
+   take a minute; the window can be moved aside or minimised meanwhile.
+2. Review the items it proposes: one, or several when the idea holds separate
+   pieces of work. Change the type, title, parent, tags, drafted fields or text
+   yourself, remove an item, or ask for a change with **✦ Reply**, which sends
+   your edits along.
+3. Press **Apply**. szsdlc makes the items, each recorded as refined from the
+   idea, and they are unsent changes like any other edit.
+
+**The agent only proposes.** Nothing is written before Apply, and it has no
+tools of its own: no shell, no files, none of your Claude Code settings,
+plugins or hooks. If the idea changed since the draft was made, Apply makes
+nothing and says so. **Stop** stops the waiting; the agent still finishes that
+turn.
+
+### Turning them on
+
+They need the `agent` extra, which brings the
+[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) and its
+own `claude` program (over 300 MB), and an API key from the
+[Claude Console](https://platform.claude.com/), which each draft is billed to:
+
+```sh
+pip install 'zhaostephen-szsdlc-ui-win95[agent]'     # or: uv tool install 'zhaostephen-szsdlc-ui-win95[agent]'
+
+export ANTHROPIC_API_KEY=your-api-key
+szsdlc-ui-win95 --agent
+```
+
+- **Amazon Bedrock, Google Cloud and Microsoft Foundry** are set up with
+  environment variables, as
+  [for Claude Code](https://code.claude.com/docs/en/authentication). Its
+  settings files are not read.
+- **`--agent CLAUDE`** runs a `claude` program you name instead. Put projects
+  before it, or `--` between them: `szsdlc-ui-win95 ~/code/app --agent`.
+- **Credentials are Claude Code's business.** The viewer never asks for, reads
+  or stores any: Claude Code uses what it finds on the computer the viewer runs
+  on. If it finds none, the window shows its message.
+- **Use your own, for yourself.** Anyone who can reach the viewer drafts with
+  the credentials on its computer, so do not combine `--agent` with a `--host`
+  others can reach. Anthropic's
+  [terms](https://code.claude.com/docs/en/legal-and-compliance) also do not
+  allow running other people's requests on your Claude plan.
+- **What is sent to the model:** the idea (title, text and tags), what you
+  write and the draft as you edited it, the project's types, the tags in use,
+  and the ID and title of each open item that could be a parent. No other
+  item's text. Claude Code keeps its own transcript on that computer, as for
+  any session.
+- **Not in the Windows app yet,** nor with `--read-only`.
+
 ## On Windows, without Python
 
 For 64-bit Windows 10 or 11. It installs for you alone, so it asks for no
@@ -185,6 +244,9 @@ $f = "szsdlc-ui-win95-setup-X.Y.Z.exe"; (Get-FileHash $f).Hash -eq (Get-Content 
 - **Editing through szsdlc:** status, tags and fields on an item's page, with
   gates, forced moves and stale writes refused as the CLI refuses them; unsent
   changes are listed in the tray and sent with File → Send changes.
+- **Agentic actions,** when turned on: ✦ Refine… has an agent draft what an idea
+  should become, for you to edit and apply. See
+  [Agentic actions](#agentic-actions-).
 - **One viewer, many projects.** A project button on the taskbar switches
   between them. Each project keeps its own windows, and File → Open project…
   adds one at runtime (`--no-open` turns that off).
@@ -228,6 +290,12 @@ the launch token in the page, like every write. A refusal is
 `application/problem+json` with szsdlc's own refusal as data under `refusal`:
 409 for a stale write, 422 for a gate, 400 for bad input, 404 for an unknown
 item.
+
+`agentic` in `/api/meta` says whether agentic actions can be used. They are
+`POST …/entities/<ref>/assist/refine` (a draft) and `POST
+/api/p/<project>/assist/<session>/reply` (a change to it), which write nothing,
+and `POST /api/p/<project>/assist/apply`, which makes the reviewed items. A
+turn answers when it ends, and 502 means the agent did not answer.
 
 ## Develop
 

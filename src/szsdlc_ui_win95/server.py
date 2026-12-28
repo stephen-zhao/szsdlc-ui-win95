@@ -46,8 +46,8 @@ since is refused (409) rather than overwritten. `--read-only` refuses every edit
 
 Agentic actions (✦): off unless an `assistant` is given, as `--agent` does
 (`agent.py`). It can only propose: a draft changes nothing, and what a person
-reviewed is applied as edits like any other. The agent runs as whoever is signed
-in on this computer, so anyone who can reach the viewer can spend their usage.
+reviewed is applied as edits like any other. The agent runs with the credentials
+it finds on this computer, so anyone who can reach the viewer spends that usage.
 """
 
 from __future__ import annotations

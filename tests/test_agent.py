@@ -51,12 +51,12 @@ def test_a_draft_a_reply_and_apply_through_the_agent_sdk(project, claude, monkey
     assert made["title"] == "Retitled after the reply" and "## Done when" in made["body"]
 
 
-def test_an_agent_that_is_not_signed_in_is_a_502_that_says_so(project, claude, monkeypatch):
+def test_an_agent_without_credentials_is_a_502_that_says_so(project, claude, monkeypatch):
     monkeypatch.setenv("STUB_FAIL", "Not logged in")
     with serving(project, assistant=connect(str(claude[0]))) as (post, _, _server):
         status, _, out = post(REFINE, {})
     assert (status, out["title"], out["detail"]) == (502, "The agent did not answer", "Not logged in")
-    assert "signed in" in out["fix"]
+    assert "credentials" in out["fix"]
 
 
 def test_a_program_that_is_not_an_agent_is_a_502(project, tmp_path):
