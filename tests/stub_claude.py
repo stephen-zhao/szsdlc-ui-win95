@@ -12,6 +12,9 @@ What it proposes fits the tool: `{title, tags}`, or a list of `items` when the
 tool's schema asks for one, of the type $STUB_TYPE names (default: the first
 the schema allows). $STUB_FAIL makes it fail as Claude Code does when it is not
 signed in; $STUB_HANG makes it never answer. The log is optional.
+
+A message can also say how its own turn goes, for a test that drives the page:
+`!fail WHY` fails, `!talk TEXT` answers without proposing, `!slow` takes a while.
 """
 
 from __future__ import annotations
@@ -78,11 +81,11 @@ def turn(resumed: bool) -> None:
           "num_turns": 1, "session_id": SESSION})
 
 
-def fail(why: str) -> None:
+def talk(text: str, is_error: bool = False) -> None:
     send({"type": "assistant", "session_id": SESSION,
-          "message": {"role": "assistant", "model": "stub", "content": [{"type": "text", "text": why}]}})
-    send({"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 0, "is_error": True,
-          "num_turns": 1, "session_id": SESSION, "result": why})
+          "message": {"role": "assistant", "model": "stub", "content": [{"type": "text", "text": text}]}})
+    send({"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 0, "is_error": is_error,
+          "num_turns": 1, "session_id": SESSION, "result": text})
 
 
 def main() -> None:
@@ -97,11 +100,16 @@ def main() -> None:
                     log.setdefault("other_requests", []).append(sub)
             elif msg.get("type") == "user":
                 log["user"] = msg["message"]["content"]
+                order, _, words = str(log["user"]).split("\n")[0].partition(" ")
                 if os.environ.get("STUB_HANG"):
                     time.sleep(60)
-                elif os.environ.get("STUB_FAIL"):
-                    fail(os.environ["STUB_FAIL"])
+                elif order == "!fail" or os.environ.get("STUB_FAIL"):
+                    talk(words if order == "!fail" else os.environ["STUB_FAIL"], is_error=True)
+                elif order == "!talk":
+                    talk(words)
                 else:
+                    if order == "!slow":
+                        time.sleep(3)
                     turn(resumed)
     finally:
         if os.environ.get("STUB_LOG"):
