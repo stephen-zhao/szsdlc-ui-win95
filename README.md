@@ -254,8 +254,9 @@ The same scheme as the other stephen-zhao Python repositories:
   through PyPI trusted publishing, and creates a GitHub pre-release.
 - It also builds the Windows setup program from the same tag, installs,
   upgrades and uninstalls it on a real Windows (`windows/smoke.py`), and
-  attaches it to the release with its SHA-256. If that part fails, the package
-  is still published; re-run the failed jobs to attach it.
+  attaches it to the release with its SHA-256, naming the szsdlc it bundles in
+  the release notes. If that part fails, the package is still published; re-run
+  the failed jobs to attach it.
 - To publish an existing tag by hand, run Publish with `workflow_dispatch` and
   name the exact tag.
 

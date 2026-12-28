@@ -22,6 +22,10 @@ on:
         description: "The release tag to build, already checked by the caller."
         required: true
         type: string
+    outputs:
+      szsdlc:
+        description: "The szsdlc version inside the setup program."
+        value: ${{ jobs.installer.outputs.szsdlc }}
 
 # When called, `github` describes the caller, so a release is told apart by its
 # tag; and a release is never cancelled part way.
@@ -60,6 +64,8 @@ jobs:
     name: setup program
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      szsdlc: ${{ steps.build.outputs.szsdlc }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -77,7 +83,13 @@ jobs:
         run: uv sync --no-dev --extra windows --group installer --upgrade-package zhaostephen-szsdlc
 
       - name: Build the app
-        run: uv run --no-sync pyinstaller --noconfirm windows/szsdlc-ui-win95.spec
+        id: build
+        run: |
+          uv run --no-sync pyinstaller --noconfirm windows/szsdlc-ui-win95.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $szsdlc = uv run --no-sync python -c "import szsdlc; print(szsdlc.__version__)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "szsdlc=$szsdlc" >> $env:GITHUB_OUTPUT
 
       - name: Build the setup program
         run: |
