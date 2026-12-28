@@ -393,6 +393,7 @@ button.chip { cursor: pointer; }
 #start[aria-expanded="true"] { box-shadow: var(--pressed); }
 #switcher { min-width: 0; max-width: 220px; height: 22px; display: flex; align-items: center; gap: 4px; padding: 0 6px; box-shadow: var(--sunken); background: var(--win); }
 #switcher span:not(.caret) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#switcher .drafts-away { display: inline-flex; flex: none; }
 #switcher .caret { margin-left: auto; padding-left: 4px; font-size: 10px; }
 #switcher[aria-expanded="true"] { outline: 1px dotted var(--ink); outline-offset: -4px; }
 #tasks { flex: 1; min-width: 0; display: flex; gap: 3px; overflow: hidden; }
@@ -490,3 +491,4 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .left-list li > .grow { min-width: 0; padding-top: 1px; }
 .left-list .fix { color: var(--ink-dim); }
 .left-list .btn { flex: none; }
+.draft-list { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }

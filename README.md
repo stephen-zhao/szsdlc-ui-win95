@@ -130,6 +130,12 @@ runs `szsdlc sync` once, so all of them become one record. A failed send keeps
 them, and leaving the page with changes unsent asks first. A project kept in a
 folder here has nothing to send: the folder is the project.
 
+**Text typed and not saved yet** (a new idea, a reason, a field, a tag, a
+Refine…) counts as unsaved work too, as a **draft**. The tray lists the drafts
+of the project on screen, Shut down names every one, and leaving the page asks
+first. Switching project says when it hides a draft, and the project switcher
+marks the projects that hold one.
+
 **Refresh** (View → Refresh, F5, or the taskbar's project menu) takes the sdlc
 backend's latest, through szsdlc's own `refresh`. It sends nothing
 and merges nothing, and every open window redraws in place. A project kept in a
