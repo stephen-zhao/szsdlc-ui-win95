@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -127,6 +128,26 @@ def test_drafts_count_as_unsaved_work_in_a_real_browser(project, tmp_path):
     try:
         script = Path(__file__).with_name("smoke_drafts.js")
         result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/"],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_typed_text_survives_a_redraw_in_a_real_browser(project):
+    """Text in a field's editor and in + Tag, through every way the page is redrawn (WI-0107)."""
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    registry = Registry()
+    registry.add(project)
+    server = make_server(registry, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        script = Path(__file__).with_name("smoke_typed.js")
+        result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/", str(project), sys.executable],
                                 capture_output=True, text=True, timeout=180)
         assert result.returncode == 0, result.stdout + result.stderr
     finally:
