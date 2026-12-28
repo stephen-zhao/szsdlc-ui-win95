@@ -93,6 +93,20 @@ def project(tmp_path) -> Path:
     return root
 
 
+def refuse_tag(monkeypatch, tag: str) -> None:
+    """Make szsdlc refuse one tag, as it would a step nobody could check before."""
+    from szsdlc_ui_win95 import edits
+
+    run = edits.sz_ops.call
+
+    def call(op, params, *rest):
+        if op == "tag" and tag in params["tags"]:
+            raise edits.sz_errors.BadInput(f"tag: {tag} is not allowed.")
+        return run(op, params, *rest)
+
+    monkeypatch.setattr(edits.sz_ops, "call", call)
+
+
 @pytest.fixture
 def claude(tmp_path, monkeypatch):
     """An executable `claude` that runs the stub, and the path of the log it writes."""

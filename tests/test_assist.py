@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from conftest import szsdlc
+from conftest import refuse_tag, szsdlc
 from szsdlc_ui_win95 import services
 from szsdlc_ui_win95.project import Project
 from szsdlc_ui_win95.registry import Registry
@@ -33,7 +35,7 @@ class Scripted:
         self.turns = list(turns)
         self.asked: list[dict] = []
 
-    def turn(self, instructions, message, tool, session=None) -> Turn:
+    def turn(self, instructions, message, tool, session=None, cancel=None) -> Turn:
         self.asked.append({"instructions": instructions, "message": message, "tool": tool, "session": session})
         return self.turns.pop(0)
 
@@ -59,7 +61,7 @@ def test_a_draft_comes_back_as_items_and_the_operations_they_mean(project):
     assert out["expect"] == Project(project).entity("IDEA-0001")["hash"]
     assert out["items"][0] == item(parent="EPIC-0001", tags=["ui"], fields={"opened": "2026-01-02"})
     assert [(o["op"], o["params"].get("ref")) for o in out["ops"]] == [
-        ("refine", "IDEA-0001"), ("set", "$1"), ("tag", "$1"), ("link", "$1"), ("body_set", "$1"),
+        ("refine", "IDEA-0001"), ("body_set", "$1"), ("set", "$1"), ("tag", "$1"), ("link", "$1"),
         ("refine", "IDEA-0001"), ("body_set", "$6")]
     assert out["ops"][0]["params"]["expect"] == out["expect"] and "expect" not in out["ops"][5]["params"]
 
@@ -118,10 +120,11 @@ def test_a_turn_with_no_answer_is_reported(project):
     (item(type="requirement", parent="EPIC-0001"), "items/0/parent: 'EPIC-0001'"),  # it takes no parent
     (item(fields={"question": "?"}), "items/0/fields: Additional properties are not allowed ('question'"),
     (item(fields={"assignee": "me"}), "items/0/fields: Additional properties are not allowed ('assignee'"),
-    (item(fields={"opened": "soon"}), "items/0/fields/opened: 'soon' does not match"),
+    (item(fields={"opened": "soon"}), "items/0/fields/opened: 'soon' is not a 'date'"),
+    (item(fields={"opened": "2026-02-30"}), "items/0/fields/opened: '2026-02-30' is not a 'date'"),
     (item(title=" "), "items/0/title: ' ' does not match"),
 ], ids=["plain", "full", "own-field", "type", "intake", "no-such-parent", "wrong-parent", "no-parent", "other-field",
-        "assignee", "date", "title"])
+        "assignee", "date", "impossible-date", "title"])
 def test_the_schema_names_what_is_wrong_so_the_agent_can_fix_it(project, given, says):
     pytest.importorskip("jsonschema")
     from agent_gateway.assistant import validation_errors
@@ -175,12 +178,14 @@ def test_a_reply_needs_a_message_and_a_draft_of_that_project(project):
             svc.reply(pid, session, "Hello")
 
 
-def test_one_message_at_a_time_and_a_failed_one_frees_the_session(project):
+def test_one_message_at_a_time_and_a_failed_one_frees_the_session(project, monkeypatch):
     svc, agent = service(project, drafted(item()))
     svc.refine("proj", "IDEA-0001")
     seen = []
 
-    def turn(instructions, message, tool, session=None):
+    monkeypatch.setattr(assist, "BUSY_WAIT", 0.05)
+
+    def turn(instructions, message, tool, session=None, cancel=None):
         with pytest.raises(Conflict) as refused:
             svc.reply("proj", "s-1", "Meanwhile")
         seen.append(refused.value.title)
@@ -191,6 +196,34 @@ def test_one_message_at_a_time_and_a_failed_one_frees_the_session(project):
         with pytest.raises(Unavailable):
             svc.reply("proj", "s-1", "First")
     assert seen == ["Still working"] * 2
+
+
+def test_a_reply_right_after_a_stopped_one_waits_for_it_to_close(project):
+    svc, agent = service(project, drafted(item()), drafted(item(title="Next")))
+    svc.refine("proj", "IDEA-0001")
+    answer, stopping = agent.turn, threading.Event()
+
+    def stopped(*_args):
+        agent.turn = answer
+        stopping.set()
+        time.sleep(0.3)  # its program is still closing
+        raise Unavailable("The agent did not answer", "The turn was cancelled.")
+
+    agent.turn = stopped
+    first = threading.Thread(target=lambda: pytest.raises(Unavailable, svc.reply, "proj", "s-1", "First"))
+    first.start()
+    assert stopping.wait(5)
+    assert svc.reply("proj", "s-1", "Second")["items"][0]["title"] == "Next"
+    first.join(5)
+
+
+def test_a_new_conversation_goes_on_from_the_draft_there_is(project):
+    """The viewer restarted: the agent is given the person's edited items, not only their message."""
+    svc, agent = service(project, drafted(item(title="Shorter"), session="s-2"))
+    out = svc.refine("proj", "IDEA-0001", note="Make it shorter", items=[item(title="As I edited it")])
+    asked = agent.asked[0]
+    assert asked["session"] is None and out["session"] == "s-2"
+    assert asked["message"].startswith("Make it shorter\n") and "As I edited it" in asked["message"]
 
 
 def test_old_drafts_are_forgotten(project, monkeypatch):
@@ -219,13 +252,44 @@ def test_applying_makes_the_reviewed_items(project):
     assert Project(project).entity("IDEA-0001")["status"] == "refined"
 
 
-def test_a_refusal_part_way_keeps_what_ran_and_says_why(project):
+def test_a_refusal_part_way_keeps_what_ran_and_gives_back_the_rest(project, monkeypatch):
     svc, _ = service(project)
     seen = Project(project).entity("IDEA-0001")["hash"]
-    out = svc.apply("proj", "IDEA-0001", [item(fields={"opened": "soon"}, tags=["ui"])], expect=seen)
-    assert [r["op"] for r in out["ran"]] == ["refine"] and out["entity"]["id"] == out["made"][0]
-    assert "not a valid date" in out["refusal"]["problem"] and out["refusal"]["refusal"]["class"] == "bad_input"
-    assert out["refusal"]["fix"].startswith("szsdlc set ")
+    refuse_tag(monkeypatch, "nope")
+    first, second, third = (item(title=t, body=f"The text of {t}.") for t in ("One", "Two", "Three"))
+    second.update(tags=["nope"], parent="EPIC-0001")
+    out = svc.apply("proj", "IDEA-0001", [first, second, third], expect=seen)
+    assert [r["op"] for r in out["ran"]] == ["refine", "body_set"] * 2 and len(out["made"]) == 2
+    assert "nope is not allowed" in out["refusal"]["problem"] and out["refusal"]["refusal"]["class"] == "bad_input"
+    # Its text was written before the step that was refused.
+    assert "The text of Two." in Project(project).entity(out["made"][1])["body"]
+
+    left = out["left"]
+    assert [(i["title"], i["made"], i["body"]) for i in left["items"]] == [
+        ("Two", out["made"][1], "The text of Two."), ("Three", None, "The text of Three.")]
+
+    # Corrected and applied again: the one there is finished, not made twice.
+    left["items"][0]["tags"] = ["ui"]
+    done = svc.apply("proj", "IDEA-0001", left["items"], expect=left["expect"])
+    assert done["refusal"] is None and done["left"] is None and done["entity"]["id"] == out["made"][1]
+    rows = Project(project).rows()
+    assert sorted(r["title"] for r in rows if r["title"] in ("One", "Two", "Three")) == ["One", "Three", "Two"]
+    two = next(r for r in rows if r["title"] == "Two")
+    assert (two["id"], two["parent"], two["tags"]) == (out["made"][1], "EPIC-0001", ["ui"])
+
+
+def test_going_on_is_refused_when_what_was_made_changed(project, monkeypatch):
+    svc, _ = service(project)
+    refuse_tag(monkeypatch, "nope")
+    out = svc.apply("proj", "IDEA-0001", [item(tags=["nope"])], expect=Project(project).entity("IDEA-0001")["hash"])
+    szsdlc(project, "tag", out["made"][0], "later")
+    again = [{**out["left"]["items"][0], "tags": ["ui"]}]
+    with pytest.raises(Stale):
+        svc.apply("proj", "IDEA-0001", again, expect=out["left"]["expect"])
+    for wrong, says in (({"made": "WI-0099"}, "no WI-0099 of its type"), ({"made": "EPIC-0001"}, "no EPIC-0001"),
+                        ({"expect": None}, "needs its hash")):
+        with pytest.raises(Invalid, match=says):
+            svc.apply("proj", "IDEA-0001", [{**again[0], **wrong}], expect=out["left"]["expect"])
 
 
 def test_nothing_is_made_from_an_idea_that_changed(project):
@@ -242,6 +306,7 @@ def test_nothing_is_made_from_an_idea_that_changed(project):
     ([item(title=" ")], "no title"), ([item(type="idea")], "no type 'idea'"), ([item(tags="ui")], "a list of them"),
     ([item(fields={"n": 1})], "every value is a text"), ([item(body=3)], "every value is a text"),
     ([item(), item(fields={"nope": "x"})], "Item 2: a work item has no field 'nope'"),
+    ([item(fields={"opened": "2026-02-30"})], "Item 1: opened is '2026-02-30', which is not a valid date"),
     ([item(parent="REQ-0001")], "REQ-0001 cannot be the parent of a work item"),
 ])
 def test_an_invalid_draft_is_refused_before_anything_is_made(project, items, says):
@@ -301,6 +366,16 @@ def test_it_works_for_a_project_with_other_types(tmp_path):
     assert done["refusal"] is None
     made = Project(root).entity(done["made"][0])
     assert (made["type"], made["parent"], made["fields"]["dose"]) == ("TR", "ST-0001", 3)
+
+
+@pytest.mark.parametrize("spec, good, bad", [
+    ({"type": "date"}, ["2024-02-29"], ["2026-02-29", "soon"]), ({"type": "integer"}, ["3", "-1"], ["3.5", "three"]),
+    ({"type": "number"}, ["3.5"], ["1,5"]), ({"type": "boolean"}, ["true", "False"], ["yes"]),
+    ({"type": "string", "enum": ["low", 2]}, ["low", "2"], ["high"]), ({"type": "string"}, ["anything"], []),
+], ids=["date", "integer", "number", "boolean", "choice", "text"])
+def test_a_value_is_read_as_szsdlc_set_reads_it(spec, good, bad):
+    spec = {"enum": None, **spec}
+    assert all(assist._fits(spec, v) for v in good) and not any(assist._fits(spec, v) for v in bad)
 
 
 def test_the_services_export_what_a_composition_root_needs():

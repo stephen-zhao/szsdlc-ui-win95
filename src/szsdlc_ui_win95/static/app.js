@@ -1265,8 +1265,8 @@
     if (w.reused) return w;
     // The draft as the person has it. Kept for this tab, as a text editor's is: a turn is slow to run again.
     const draftKey = `assist:${pid}:${ref}`;
-    const blank = () => ({ session: null, expect: null, items: [], log: [], text: '' });
-    let d = blank();
+    // `made`: what an Apply made before szsdlc refused a step. From then on the draft is only finished here.
+    let d = { session: null, expect: null, items: [], log: [], text: '', made: [] };
     try { d = { ...d, ...JSON.parse(drafts.get(draftKey) || '{}') }; } catch { /* not readable: start afresh */ }
     const keep = () => drafts.set(draftKey, d.items.length || d.log.length || d.text ? JSON.stringify(d) : '');
 
@@ -1277,10 +1277,11 @@
     const say = h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'true' });
     const sayLabel = h('label', { for: say.id });
     const wait = h('div', { class: 'assist-wait', role: 'status', hidden: true });
+    const ask = h('div', { class: 'assist-say' }, sayLabel, say, wait);
     const bSay = h('button', { class: 'btn', type: 'button', onclick: () => turn() });
     const bApply = h('button', { class: 'btn', type: 'button', title: 'Make these items, through szsdlc', onclick: () => apply() }, 'Apply');
     const bCancel = h('button', { class: 'btn', type: 'button', title: 'Cancel (Esc)', onclick: () => w.close() }, 'Cancel');
-    w.body.append(h('div', { class: 'assist' }, msg, main, h('div', { class: 'assist-say' }, sayLabel, say, wait),
+    w.body.append(h('div', { class: 'assist' }, msg, main, ask,
       h('div', { class: 'row end' }, bSay, bApply, bCancel)));
 
     function show(problem, fix) {
@@ -1289,6 +1290,7 @@
     }
     function paint() {
       const drafted = d.items.length > 0, on = !!waiting;
+      ask.hidden = bSay.hidden = d.made.length > 0;  // an agent would draft what is made already again
       sayLabel.textContent = d.session ? 'Ask for a change, or about it:' : 'What do you want from it? (optional)';
       bSay.textContent = d.session ? '✦ Reply' : '✦ Draft';
       bSay.title = d.session ? 'Send this, with the items as they are now (Ctrl+Enter)' : 'Have it drafted; this changes nothing in the project (Ctrl+Enter)';
@@ -1299,7 +1301,7 @@
       bApply.disabled = on;
       say.disabled = on;
       cards.querySelectorAll('input, select, textarea, button').forEach((x) => { x.disabled = on; });
-      w.setStatus([drafted ? `${d.items.length} item${d.items.length === 1 ? '' : 's'} drafted` : 'Nothing drafted yet', 'Nothing is written yet']);
+      w.setStatus([drafted ? `${d.items.length} item${d.items.length === 1 ? '' : 's'} ${d.made.length ? 'left' : 'drafted'}` : 'Nothing drafted yet', d.made.length ? `${d.made.join(', ')} made` : 'Nothing is written yet']);
       draftsChanged();
     }
     function paintLog() {
@@ -1316,7 +1318,7 @@
       const t = types.find((x) => x.name === item.type) || types[0];
       const row = (label, field) => { field.id = uid(); return h('label', { class: 'row', for: field.id }, h('span', null, `${label}:`), field); };
       const on = (field, write, ev = 'input') => { field.addEventListener(ev, () => { write(field.value); keep(); }); return field; };
-      const type = on(h('select', { class: 'field' }, types.map((x) => h('option', { value: x.name, selected: x === t || null }, x.label))), (v) => {
+      const type = item.made ? null : on(h('select', { class: 'field' }, types.map((x) => h('option', { value: x.name, selected: x === t || null }, x.label))), (v) => {
         item.type = v;
         // Keep what the new type also has.
         const to = types.find((x) => x.name === v);
@@ -1326,7 +1328,7 @@
         el.replaceWith(fresh);
         fresh.querySelector('select').focus();
       }, 'change');
-      const title = on(h('input', { class: 'field', value: item.title }), (v) => { item.title = v; });
+      const title = item.made ? null : on(h('input', { class: 'field', value: item.title }), (v) => { item.title = v; });
       const choices = parentChoices(t, ref);
       const parent = choices && on(h('select', { class: 'field' }, h('option', { value: '' }, 'None'),
         choices.map((c) => h('option', { value: c.id, selected: c.id === item.parent || null }, `${c.id}  ${plain(c.title)}`))), (v) => { item.parent = v || null; }, 'change');
@@ -1338,6 +1340,7 @@
         const options = f.enum ? f.enum.map(String) : f.kind === 'bool' ? ['true', 'false'] : null;
         const field = options ? h('select', { class: 'field' }, options.map((o) => h('option', { value: o, selected: o === v || null }, o)))
           : h('input', { class: 'field', type: f.kind === 'date' ? 'date' : 'text', value: v });
+        if (field.value !== v) { field.type = 'text'; field.value = v; }  // a date field shows an impossible one as empty
         return row(humanize(f.name), on(field, (x) => { item.fields[f.name] = x; }, options ? 'change' : 'input'));
       });
       const text = on(h('textarea', { class: 'field assist-source', rows: '12', spellcheck: 'true', 'aria-label': `Text of item ${i + 1}`, hidden: true }), (v) => { item.body = v; });
@@ -1351,9 +1354,9 @@
       const bR = h('button', { class: 'tbtn', type: 'button', onclick: () => mode(false) }, 'Rendered');
       const bS = h('button', { class: 'tbtn', type: 'button', title: 'Edit the text', onclick: () => { mode(true); text.focus(); } }, 'Source');
       const el = h('section', { class: 'assist-item', 'aria-label': `Item ${i + 1}` },
-        h('div', { class: 'row' }, icon(typeIcon(t)), h('b', { class: 'grow' }, `Item ${i + 1}${d.items.length > 1 ? ` of ${d.items.length}` : ''}`),
-          d.items.length > 1 ? h('button', { class: 'btn small', type: 'button', title: 'Leave this item out', onclick: () => { d.items.splice(d.items.indexOf(item), 1); keep(); paintItems(); } }, 'Remove') : null),
-        row('Type', type), row('Title', title), parent ? row(humanize(S.schema.parent_relation), parent) : null, row('Tags', tags), fields,
+        h('div', { class: 'row' }, icon(typeIcon(t)), h('b', { class: 'grow' }, item.made ? `${item.made} ${item.title}, to finish` : `Item ${i + 1}${d.items.length > 1 ? ` of ${d.items.length}` : ''}`),
+          d.items.length > 1 ? h('button', { class: 'btn small', type: 'button', title: item.made ? `Leave ${item.made} as it is` : 'Leave this item out', onclick: () => { d.items.splice(d.items.indexOf(item), 1); keep(); paintItems(); } }, 'Remove') : null),
+        type && row('Type', type), title && row('Title', title), parent ? row(humanize(S.schema.parent_relation), parent) : null, row('Tags', tags), fields,
         h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Text:'), bR, bS), read, text);
       mode(false);
       return el;
@@ -1371,25 +1374,28 @@
       if (bSay.disabled) return;
       const text = say.value.trim(), session = d.session;
       const mine = { abort: new AbortController() };
-      const began = Date.now(), secs = h('span', null, '0 s');
+      const began = Date.now(), secs = h('span', { 'aria-hidden': 'true' }, '0 s');  // not read out each second
       mine.timer = setInterval(() => { secs.textContent = `${Math.round((Date.now() - began) / 1000)} s`; }, 1000);
       wait.replaceChildren(h('div', { class: 'progress working', 'aria-hidden': 'true' }, h('b')), h('span', { class: 'grow' }, session ? 'Working on it… ' : 'Drafting… ', secs),
-        h('button', { class: 'btn small', type: 'button', title: 'Stop waiting. The agent may still finish, but its answer is dropped', onclick: () => { settle(); paint(); say.focus(); } }, 'Stop'));
+        h('button', { class: 'btn small', type: 'button', title: 'Stop the agent. The draft stays as it is', onclick: () => { settle(); paint(); say.focus(); } }, 'Stop'));
       wait.hidden = false;
       waiting = mine;
       msg.hidden = true;
       paint();
       let out = null, failed = null;
       try {
-        out = session ? await hub.assistReply(pid, session, { message: text, items: d.items.length ? d.items : null }, mine.abort.signal)
-          : await hub.assistRefine(pid, ref, { note: text || null }, mine.abort.signal);
+        const items = d.items.length ? d.items : null;
+        const start = () => hub.assistRefine(pid, ref, { note: text || null, items }, mine.abort.signal);
+        out = !session ? await start() : await hub.assistReply(pid, session, { message: text, items }, mine.abort.signal).catch((err) => {
+          if (err.status !== 404) throw err;
+          return start();  // the viewer restarted, or let the conversation go: a new one goes on from this draft
+        });
       } catch (err) { failed = err; }
       if (waiting !== mine) return;  // stopped, or the window was closed
       settle();
       if (failed) {
-        if (session && failed.status === 404) d.session = null;  // the viewer restarted: the next one starts anew
         show(String(failed.message || failed), failed.fix);
-        paint(); say.focus();
+        paint(); focusSay();
         return;
       }
       d.session = out.session;
@@ -1404,7 +1410,12 @@
       // To the newest exchange: its question, then its answer, then the items.
       const last = [...log.querySelectorAll('.mine')].at(-1);
       main.scrollTop = session && last ? last.offsetTop - log.firstChild.offsetTop : 0;
-      if (!w.el.classList.contains('minimized')) say.focus();
+      focusSay();
+    }
+    // Back to the message box after a turn, unless the person has gone on to something else meanwhile.
+    function focusSay() {
+      const at = document.activeElement;
+      if (w.el.classList.contains('active') && !w.el.classList.contains('minimized') && (!at || at === document.body || w.el.contains(at))) say.focus();
     }
     async function apply() {
       if (bApply.disabled || bApply.hidden) return;
@@ -1415,20 +1426,33 @@
       try { out = await hub.assistApply(pid, { ref, expect: d.expect, items: d.items }); } catch (err) {
         waiting = null;
         paint();
-        if (err.refusal?.class === 'stale_precondition') show(`${ref} changed since this was drafted, so nothing was made. Ask for the draft again, and it is made from what ${ref} says now.`);
+        if (err.refusal?.class === 'stale_precondition' && d.made.length) {
+          // Nothing left can be drafted again, so going on is the person's to decide.
+          const hash = async (id) => (await apiFor(pid).entity(id)).hash;
+          d.expect = await hash(ref);
+          for (const it of d.items) if (it.made) it.expect = await hash(it.made);
+          keep();
+          show(`${err.message} Look at what changed, then press Apply again to go on.`);
+        } else if (err.refusal?.class === 'stale_precondition') show(`${ref} changed since this was drafted, so nothing was made. Ask for the draft again, and it is made from what ${ref} says now.`);
         else show(String(err.message || err), err.fix);
         return;
       }
       waiting = null;
-      finish();
-      await reloadProject(pid, `${ref} refined into ${out.made.join(', ')}`, out.entity);
-      if (S.pid !== pid) return;
-      openItem(out.made[0], from?.explorer ? from.el : null);
-      showLeft(pid);
-      if (out.refusal) {
-        messageBox({ kind: 'warn', title: `✦ Refine ${ref}`, text: [`${out.made.join(', ')} ${out.made.length === 1 ? 'was' : 'were'} made and kept, but szsdlc refused a later step, so the rest was not done: ${out.refusal.problem}`,
-          out.refusal.fix ? `Fix: ${out.refusal.fix}` : null].filter(Boolean) });
+      const made = [...d.made, ...out.made];
+      if (out.left) {  // refused part way: what is not done stays here, to correct and go on with
+        d = { ...d, made, expect: out.left.expect, items: out.left.items };
+        keep();
+        paintItems();
+        show(`${made.join(', ')} ${made.length === 1 ? 'was' : 'were'} made. szsdlc refused the next step: ${out.refusal.problem} What is left is below: correct it, and press Apply to go on.`);
+        main.scrollTop = 0;
+        await reloadProject(pid, `${ref} refined into ${made.join(', ')}`, out.entity);
+        return;
       }
+      finish();
+      await reloadProject(pid, `${ref} refined into ${made.join(', ')}`, out.entity);
+      if (S.pid !== pid) return;
+      openItem(made[0], from?.explorer ? from.el : null);
+      showLeft(pid);
     }
 
     const realClose = w.close;
@@ -1436,7 +1460,7 @@
     w.close = () => {
       if (waiting && !waiting.timer) return;  // applying
       if (!d.items.length && !say.value.trim()) { finish(); return; }
-      messageBox({ kind: 'warn', title: `✦ Refine ${ref}`, text: d.items.length ? 'Discard this draft?' : 'Discard this text?', buttons: [{ label: 'Discard', action: finish }, { label: 'Keep editing', default: true, action: () => w.focus() }] });
+      messageBox({ kind: 'warn', title: `✦ Refine ${ref}`, text: d.made.length ? `Discard what is left? ${d.made.join(', ')} ${d.made.length === 1 ? 'stays' : 'stay'}.` : d.items.length ? 'Discard this draft?' : 'Discard this text?', buttons: [{ label: 'Discard', action: finish }, { label: 'Keep editing', default: true, action: () => w.focus() }] });
     };
     say.addEventListener('input', () => { d.text = say.value; keep(); paint(); });
     w.el.addEventListener('keydown', (e) => {

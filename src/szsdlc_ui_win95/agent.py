@@ -8,6 +8,7 @@ desktop app bundles without the `[agent]` extra.
 from __future__ import annotations
 
 import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -26,12 +27,13 @@ class GatewayAssistant:
     def __init__(self, gateway: Any):
         self.gateway = gateway
 
-    def turn(self, instructions: str, message: str, tool: ProposalTool, session: str | None = None) -> Turn:
+    def turn(self, instructions: str, message: str, tool: ProposalTool, session: str | None = None,
+             cancel: threading.Event | None = None) -> Turn:
         import agent_gateway
 
         proposal = agent_gateway.ProposalTool(tool.name, tool.description, tool.schema)
         try:
-            got = self.gateway.turn(instructions, message, [proposal], session)
+            got = self.gateway.turn(instructions, message, [proposal], session, cancel)
         except agent_gateway.AssistantError as err:
             raise _unavailable(str(err)) from err
         proposals = [call.input for call in got.calls]

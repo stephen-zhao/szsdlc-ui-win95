@@ -12,7 +12,8 @@ const { chromium } = require('playwright');
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('dialog', (d) => d.accept());  // the beforeunload prompt for unsent changes
   // 502 is an agent that did not answer, and 409 an idea that changed: the page handles both.
-  page.on('console', (m) => m.type() === 'error' && !/status of (502|409)/.test(m.text()) && errors.push(m.text()));
+  const handled = new Set(['502', '409']);
+  page.on('console', (m) => m.type() === 'error' && !handled.has(/status of (\d+)/.exec(m.text())?.[1]) && errors.push(m.text()));
   await page.addInitScript(() => { try { localStorage.setItem('szv:welcome', '0'); localStorage.setItem('szv:autoRefresh', '0'); } catch { /* ignore */ } });
   const step = async (name, fn) => { try { await fn(); } catch (e) { throw new Error(`${name}: ${e.message}`); } };
   const same = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
@@ -92,11 +93,43 @@ const { chromium } = require('playwright');
     if (!sent.user.includes('My own title') || !sent.user.includes('My own **words**.')) throw new Error(`the edits were not sent: ${sent.user}`);
     if (!sent.argv.join(' ').includes('--resume')) throw new Error('it is not the same conversation');
   });
-  await step('a reply changes the draft', async () => {
+  await step('a reply that is stopped leaves the draft, and the next one goes through', async () => {
+    await page.fill(say, '!slow');
+    await page.click(button('✦ Reply'));
+    await page.click(button('Stop'));
+    same('title', await page.inputValue(field('Title')), 'My own title');
     await page.fill(say, 'Another title');
     await page.click(button('✦ Reply'));
     await page.waitForSelector(`${W} .assist-log .theirs:has-text("Retitled after the reply")`);
     same('title', await page.inputValue(field('Title')), 'Retitled after the reply');
+  });
+  await step('a conversation that is gone is started again from the edited draft', async () => {
+    await page.fill(field('Title'), 'Edited again');
+    handled.add('404');
+    await page.route('**/reply', (r) => r.fulfill({ status: 404, contentType: 'application/problem+json', body: JSON.stringify({ title: 'No such draft', status: 404 }) }));
+    await page.fill(say, '!talk It is short already.');
+    await page.click(button('✦ Reply'));
+    await page.waitForSelector(`${W} .assist-log .theirs:has-text("short already")`);
+    await page.unroute('**/reply');
+    handled.delete('404');
+    same('title', await page.inputValue(field('Title')), 'Edited again');
+    const sent = JSON.parse(readFileSync(logFile, 'utf8'));
+    if (!sent.user.includes('Edited again')) throw new Error(`the edited draft was not sent: ${sent.user}`);
+    if (sent.argv.join(' ').includes('--resume')) throw new Error('it is not a new conversation');
+  });
+  await step('an answer leaves the keyboard where the person is typing', async () => {
+    for (const [order, done] of [['!slow', '.assist-log .mine >> nth=-1 >> text=!slow'], ['!slowfail Not now', '.editor-msg:has-text("Not now")']]) {
+      await page.fill(say, order);
+      await page.click(button('✦ Reply'));
+      await page.$eval(W, (el) => { el.style.left = '640px'; });  // aside, to reach the item's page
+      await page.click(`.window:not(:has(.assist)) .item-page button:has-text("+ Tag")`);
+      await page.keyboard.type('abc');
+      await page.waitForSelector(`${W} ${done}`);
+      await page.keyboard.type('def');
+      same('what was typed', await page.evaluate(() => document.activeElement.value), 'abcdef');
+      await page.keyboard.press('Escape');
+      await page.click('#tasks button:has-text("✦ Refine")');
+    }
   });
   await step('nothing is made from an idea that changed since', async () => {
     await page.evaluate(async ([p, id]) => {
@@ -116,6 +149,28 @@ const { chromium } = require('playwright');
     await page.selectOption(field('Parent'), 'EPIC-0001');
     await page.fill(field('Tags'), 'ui, #night');
     await page.fill(field('Title'), 'Refined with ✦');
+    await page.fill(field('Tags'), 'ui, #nope');
+    await page.click(button('Apply'));
+    // Refused part way: what is made is named, and the rest stays to correct, also after a reload.
+    await page.waitForSelector(`${W} .editor-msg:has-text("was made"):has-text("nope is not allowed")`);
+    same('items in the project', (await rows()).length, before + 1);
+    await page.reload();
+    await page.waitForSelector(`.item-page h2`);
+    await open();
+    await page.waitForSelector(`${W} .assist-item b:has-text("Refined with ✦, to finish")`);
+    same('✦ Reply on what is made already', await page.isVisible(button('✦ Reply')), false);
+    same('Title of what is made already', await page.locator(field('Title')).count(), 0);
+    // It changed since: going on takes a second press.
+    await page.evaluate(async (p) => {
+      const token = document.querySelector('meta[name="viewer-token"]').content;
+      const made = (await (await fetch(`/api/p/${p}/entities`)).json()).find((r) => r.title === 'Refined with ✦').id;
+      const d = await (await fetch(`/api/p/${p}/entities/${made}`)).json();
+      await fetch(`/api/p/${p}/entities/${made}/tag`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer-Token': token },
+        body: JSON.stringify({ expect: d.hash, tags: ['ui'] }) });
+    }, pid);
+    await page.fill(field('Tags'), 'ui, #night');
+    await page.click(button('Apply'));
+    await page.waitForSelector(`${W} .editor-msg:has-text("press Apply again to go on")`);
     await page.click(button('Apply'));
     await page.waitForSelector(W, { state: 'detached' });
     await page.waitForSelector('.window.active .item-page h2:has-text("Refined with ✦")');

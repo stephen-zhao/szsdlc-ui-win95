@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import szsdlc
+from conftest import refuse_tag, szsdlc
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import STATIC, make_server
 from test_locations import remote  # noqa: F401  (a fixture: a bare repository holding the project)
@@ -145,6 +145,7 @@ def test_refining_with_an_agent_in_a_real_browser(remote, claude, monkeypatch): 
         pytest.skip("node playwright is not installed")
     exe, log = claude
     monkeypatch.setenv("STUB_TYPE", "work_item")
+    refuse_tag(monkeypatch, "nope")  # so an Apply can be refused part way
     registry = Registry()
     registry.add(remote.as_uri())
     server = make_server(registry, "127.0.0.1", 0, assistant=connect(str(exe)))

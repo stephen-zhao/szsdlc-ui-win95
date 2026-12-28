@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
+import threading
 from http import HTTPStatus
 from importlib import resources
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 
 from .. import __version__
 from ..services import AssistService, ServiceError, ViewerService
 from .asgi import Harden
-from .map_requests import (assist_apply_args, assist_refine_args, assist_reply_args, body_schema, capture_args,
-                           drop_args, open_project_args, query, refine_args, refresh_args, schedule_args, set_args,
+from .map_requests import (MAX_DRAFT, assist_apply_args, assist_refine_args, assist_reply_args, body_schema,
+                           capture_args, drop_args, open_project_args, query, refine_args, refresh_args, schedule_args, set_args,
                            tag_args, write_guard)
 from .map_responses import Refused, problem, refusal, send, send_json
 from .wire_model import (AssistApplyRequest, AssistApplyResponse, AssistRefineRequest, AssistReplyRequest,
@@ -32,6 +35,19 @@ STATIC_TYPES = mimetypes.MimeTypes()
 TOKEN_META = b'<meta name="viewer-token" content="">'
 HEADERS = {"Server": f"szsdlc-ui-win95/{__version__}", "X-Content-Type-Options": "nosniff",
            "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP}
+
+
+async def while_connected(request: Request, work: Callable[[threading.Event], Any]) -> Any:
+    """Run `work` in a worker thread, setting its event once the page stops waiting for the answer."""
+    gone = threading.Event()
+    running = asyncio.ensure_future(run_in_threadpool(work, gone))
+    try:
+        while not (await asyncio.wait({running}, timeout=0.2))[0]:
+            if await request.is_disconnected():
+                gone.set()
+        return running.result()
+    finally:
+        gone.set()  # this request was dropped, so nobody reads the answer; after one, it says nothing
 
 
 def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: frozenset[str], token: str,
@@ -54,6 +70,7 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
         return refusal(exc)
 
     write_body = write_guard(allowed_hosts, token)
+    draft_body = write_guard(allowed_hosts, token, MAX_DRAFT)
 
     def read(path: str, **kwargs):
         """A GET route, answering HEAD too: FastAPI routes GET alone. HEAD stays out of the schema."""
@@ -178,21 +195,25 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
     # Refused first when read-only or when no agent is configured.
     @app.post("/api/p/{pid}/entities/{ref}/assist/refine", response_model=AssistTurnResponse,
               openapi_extra=body_schema(AssistRefineRequest))
-    def assist_refine(pid: str, ref: str, body: dict = Depends(write_body)):
-        assist.ensure_available()
-        service.known(pid)
-        return send_json(assist.refine(pid, ref, **assist_refine_args(body)))
+    async def assist_refine(request: Request, pid: str, ref: str, body: dict = Depends(draft_body)):
+        def turn(cancel: threading.Event) -> dict:
+            assist.ensure_available()
+            service.known(pid)
+            return assist.refine(pid, ref, **assist_refine_args(body), cancel=cancel)
+        return send_json(await while_connected(request, turn))
 
     @app.post("/api/p/{pid}/assist/{session}/reply", response_model=AssistTurnResponse,
               openapi_extra=body_schema(AssistReplyRequest))
-    def assist_reply(pid: str, session: str, body: dict = Depends(write_body)):
-        assist.ensure_available()
-        service.known(pid)
-        return send_json(assist.reply(pid, session, **assist_reply_args(body)))
+    async def assist_reply(request: Request, pid: str, session: str, body: dict = Depends(draft_body)):
+        def turn(cancel: threading.Event) -> dict:
+            assist.ensure_available()
+            service.known(pid)
+            return assist.reply(pid, session, **assist_reply_args(body), cancel=cancel)
+        return send_json(await while_connected(request, turn))
 
     @app.post("/api/p/{pid}/assist/apply", response_model=AssistApplyResponse,
               openapi_extra=body_schema(AssistApplyRequest))
-    def assist_apply(pid: str, body: dict = Depends(write_body)):
+    def assist_apply(pid: str, body: dict = Depends(draft_body)):
         assist.ensure_available()
         service.known(pid)
         return send_json(assist.apply(pid, **assist_apply_args(body)))

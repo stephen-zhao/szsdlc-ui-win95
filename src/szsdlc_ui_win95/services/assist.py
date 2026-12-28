@@ -13,6 +13,7 @@ the schema descriptor.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import threading
 from collections import OrderedDict
@@ -28,6 +29,8 @@ from .viewer import ViewerService
 
 #: How many conversations are remembered, so a reply can find its idea.
 MAX_SESSIONS = 50
+#: How long a reply waits for the turn before it, which may have just been stopped and be closing.
+BUSY_WAIT = 10.0
 #: The most items one idea is split into at once.
 MAX_ITEMS = 8
 #: Fields szsdlc's own commands write (`set --force`, `drop`), so never drafted.
@@ -54,15 +57,20 @@ class Turn:
 class Assistant(Protocol):
     """An agent that can only propose. It checks each proposal against the tool's schema."""
 
-    def turn(self, instructions: str, message: str, tool: ProposalTool, session: str | None = None) -> Turn:
-        """Run one turn, continuing `session` when given. Raises `Unavailable` when it cannot."""
+    def turn(self, instructions: str, message: str, tool: ProposalTool, session: str | None = None,
+             cancel: threading.Event | None = None) -> Turn:
+        """Run one turn, continuing `session` when given, until it ends or `cancel` is set.
+
+        Raises `Unavailable` when it cannot, or was cancelled.
+        """
 
 
 @dataclass
 class _Conversation:
     pid: str
     ref: str
-    busy: bool = False
+    #: Held while a message is being answered: a session has one writer at a time.
+    turn: threading.Lock = field(default_factory=threading.Lock)
 
 
 ROLE = """\
@@ -99,13 +107,18 @@ class AssistService:
         return self.assistant is not None and not self.viewer.read_only
 
     # -- the operations ---------------------------------------------------------
-    def refine(self, pid: str, ref: str, *, note: str | None = None) -> dict:
-        """A first draft of what an idea should become, with the person's `note` to steer it."""
+    def refine(self, pid: str, ref: str, *, note: str | None = None, items: Sequence[Mapping[str, Any]] | None = None,
+               cancel: threading.Event | None = None) -> dict:
+        """A draft of what an idea should become, in a new conversation, with the person's `note` to steer it.
+
+        `items` is a draft they already have, from a conversation that is gone, to go on from.
+        """
         self.ensure_available()
         message = (note or "").strip() or "Draft what this idea should become."
-        return self._turn(_Conversation(pid, ref), message)
+        return self._turn(_Conversation(pid, ref), message + _as_edited(items), cancel=cancel)
 
-    def reply(self, pid: str, session: str, message: str, *, items: Sequence[Mapping[str, Any]] | None = None) -> dict:
+    def reply(self, pid: str, session: str, message: str, *, items: Sequence[Mapping[str, Any]] | None = None,
+              cancel: threading.Event | None = None) -> dict:
         """Continue a draft. `items` is the draft as the person has edited it, so their edits are kept."""
         self.ensure_available()
         if not message.strip():
@@ -114,24 +127,46 @@ class AssistService:
             known = self._sessions.get(session)
             if known is None or known.pid != pid:
                 raise NotFound("No such draft", "This draft is no longer open here.", fix="Start a new draft.")
-            if known.busy:
-                raise Conflict("Still working", "The last message is still being answered.")
-            known.busy = True
+        if not known.turn.acquire(timeout=BUSY_WAIT):
+            raise Conflict("Still working", "The last message is still being answered.", fix="Try again in a moment.")
         try:
-            text = message.strip()
-            if items:
-                text += "\n\nThe items as they stand now, with my edits:\n" + _data(list(items))
-            return self._turn(known, text, session)
+            return self._turn(known, message.strip() + _as_edited(items), session, cancel)
         finally:
-            known.busy = False
+            known.turn.release()
 
     def apply(self, pid: str, ref: str, items: Sequence[Mapping[str, Any]], *, expect: str) -> dict:
-        """Make the reviewed items from the idea `ref`, refused if it changed since `expect`."""
+        """Make the reviewed items from the idea `ref`, refused if it changed since `expect`.
+
+        When szsdlc refuses a step part way, `left` in the answer is what to
+        give back to go on: the items not finished and the idea's new `expect`.
+        One already made carries its id as `made`, and its own `expect`, so
+        going on finishes it rather than making it twice.
+        """
         self.ensure_available()
         project = self.viewer.project(pid)
         idea = _idea(project, ref)
-        tidy = checked(project.schema, project.rows(), items)
-        return self.viewer.apply(pid, operations(idea["id"], tidy, expect, project.schema["parent_relation"]))
+        rows = project.rows()
+        tidy = checked(project.schema, rows, items)
+        for number, (item, given) in enumerate(zip(tidy, items, strict=True), start=1):
+            if given.get("made"):
+                item.update(_already_made(project.schema, rows, item, given, number))
+        steps = steps_for(idea["id"], tidy, expect, project.schema["parent_relation"])
+        out = self.viewer.apply(pid, [op for ops in steps for op in ops])
+        out["left"] = self._left(pid, idea["id"], tidy, steps, out["ran"]) if out["refusal"] else None
+        return out
+
+    def _left(self, pid: str, ref: str, items: list[dict], steps: list[list[dict]], ran: list[dict]) -> dict:
+        """What a refused list did not finish, ready to be applied again."""
+        project = self.viewer.project(pid)
+        left, before = [], 0
+        for item, ops in zip(items, steps, strict=True):
+            mine = ran[before:before + len(ops)]
+            before += len(ops)
+            if len(mine) == len(ops):
+                continue
+            made = item.get("made") or (mine[0]["result"]["id"] if mine else None)
+            left.append({**item, "made": made, "expect": project.entity(made)["hash"] if made else None})
+        return {"expect": project.entity(ref)["hash"], "items": left}
 
     # -- one turn ---------------------------------------------------------------
     def ensure_available(self) -> None:
@@ -141,12 +176,13 @@ class AssistService:
             raise Forbidden("Agentic actions are not configured", "This viewer was started without an agent.",
                             fix="Restart it with --agent.")
 
-    def _turn(self, about: _Conversation, message: str, session: str | None = None) -> dict:
+    def _turn(self, about: _Conversation, message: str, session: str | None = None,
+              cancel: threading.Event | None = None) -> dict:
         project = self.viewer.project(about.pid)
         idea = _idea(project, about.ref)
         rows = project.rows()
         turn = self.assistant.turn(instructions(project.schema, rows, idea), message,
-                                   proposal_tool(project.schema, rows), session)
+                                   proposal_tool(project.schema, rows), session, cancel)
         if session is None and not turn.proposals and not turn.text.strip():
             raise Unavailable("No draft came back", "The agent ended its turn without an answer.", fix="Try again.")
         with self._lock:
@@ -229,7 +265,7 @@ def _fields_schema(kind: dict) -> dict:
         if f["enum"]:
             spec["enum"] = [str(v) for v in f["enum"]]
         elif f["type"] == "date":
-            spec["pattern"] = r"^\d{4}-\d{2}-\d{2}$"
+            spec["format"] = "date"
         elif f["type"] == "boolean":
             spec["enum"] = ["true", "false"]
         elif f["kind"] == "number":
@@ -268,6 +304,10 @@ def instructions(schema: dict, rows: list[dict], idea: dict) -> str:
         _data({"title": idea["title"], "tags": idea["tags"], "text": idea["body"].strip()})])
 
 
+def _as_edited(items: Sequence[Mapping[str, Any]] | None) -> str:
+    return "\n\nThe items as they stand now, with my edits:\n" + _data(list(items)) if items else ""
+
+
 def _data(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=1)
 
@@ -300,12 +340,44 @@ def checked(schema: dict, rows: list[dict], items: Any) -> list[dict]:
         unknown = sorted(set(fields) - {f["name"] for f in draft_fields(kind)})
         if unknown:
             raise wrong(f"Item {number}: a {kind['label'].lower()} has no field {unknown[0]!r} to draft.")
+        for f in draft_fields(kind):
+            value = fields.get(f["name"], "").strip()
+            if value and not _fits(f, value):
+                raise wrong(f"Item {number}: {f['name']} is {value!r}, which is not "
+                            + (f"one of {', '.join(map(str, f['enum']))}." if f["enum"] else f"a valid {f['type']}."))
         if parent and parent not in {r["id"] for r in parents_for(schema, rows, kind, open_only=False)}:
             raise wrong(f"Item {number}: {parent} cannot be the parent of a {kind['label'].lower()}.")
         tidy.append({"type": kind["name"], "title": title, "body": texts["body"], "parent": parent or None,
                      "tags": [t.strip() for t in tags if t.strip()],
-                     "fields": {k: v for k, v in fields.items() if v.strip()}})
+                     "fields": {k: v.strip() for k, v in fields.items() if v.strip()}})
     return tidy
+
+
+#: How `szsdlc set` reads a field of each type that is not plain text. It refuses one only once the
+#: item exists, so a value is read here first, while refusing it still makes nothing.
+READS = {"date": dt.date.fromisoformat, "integer": int, "number": float,
+         "boolean": lambda v: {"true": True, "false": False}[v.lower()]}
+
+
+def _fits(spec: dict, value: str) -> bool:
+    """Whether `szsdlc set` would take `value` for the field."""
+    if spec["type"] not in READS:
+        return not spec["enum"] or value in [str(v) for v in spec["enum"]]
+    try:
+        READS[spec["type"]](value)
+    except (ValueError, KeyError):
+        return False
+    return True
+
+
+def _already_made(schema: dict, rows: list[dict], item: dict, given: Mapping[str, Any], number: int) -> dict:
+    """`made` and `expect` of an item an earlier, refused Apply made and did not finish."""
+    prefix = next(t["prefix"] for t in schema["types"] if t["name"] == item["type"])
+    if not any(r["id"] == given["made"] and r["type"] == prefix for r in rows):
+        raise Invalid("Not a valid draft", f"Item {number}: there is no {given['made']} of its type to finish.")
+    if not given.get("expect"):
+        raise Invalid("Not a valid draft", f"Item {number}: finishing {given['made']} needs its hash, as expect.")
+    return {"made": given["made"], "expect": given["expect"]}
 
 
 def operations(ref: str, items: list[dict], expect: str, parent_relation: str) -> list[dict]:
@@ -315,21 +387,33 @@ def operations(ref: str, items: list[dict], expect: str, parent_relation: str) -
     one that it came from the idea; only the first needs `expect`, since from
     then on this list is what changed it.
     """
-    ops: list[dict] = []
+    return [op for ops in steps_for(ref, items, expect, parent_relation) for op in ops]
 
-    def add(op: str, **params: Any) -> None:
-        ops.append({"op": op, "params": params})
 
+def steps_for(ref: str, items: list[dict], expect: str, parent_relation: str) -> list[list[dict]]:
+    """The operations of each item, in order. An item with `made` exists already, and is only filled in.
+
+    The text comes first, being the most to lose. The parent comes last: of
+    these, only a link is refused when it is there already, and once it is
+    made the item is finished.
+    """
+    steps: list[list[dict]] = []
+    count, guarded = 0, False
     for item in items:
-        guard = {} if ops else {"expect": expect}
-        add("refine", ref=ref, into=item["type"], title=item["title"], **guard)
-        made = f"${len(ops)}"
-        if item["fields"]:
-            add("set", ref=made, assignments=[f"{k}={v}" for k, v in item["fields"].items()])
-        if item["tags"]:
-            add("tag", ref=made, tags=item["tags"])
-        if item["parent"]:
-            add("link", ref=made, relation=parent_relation, target=item["parent"])
-        if item["body"].strip():
-            add("body_set", ref=made, body=item["body"])
-    return ops
+        ops: list[dict] = []
+        made, guard = item.get("made"), {"expect": item["expect"]} if item.get("made") else {}
+        if not made:
+            ops.append({"op": "refine", "params": {"ref": ref, "into": item["type"], "title": item["title"],
+                                                   **({} if guarded else {"expect": expect})}})
+            made, guarded = f"${count + 1}", True
+        fill = [("body_set", {"body": item["body"]}, item["body"].strip()),
+                ("set", {"assignments": [f"{k}={v}" for k, v in item["fields"].items()]}, item["fields"]),
+                ("tag", {"tags": item["tags"]}, item["tags"]),
+                ("link", {"relation": parent_relation, "target": item["parent"]}, item["parent"])]
+        for op, params, given in fill:
+            if given:
+                ops.append({"op": op, "params": {"ref": made, **params, **guard}})
+                guard = {}
+        steps.append(ops)
+        count += len(ops)
+    return steps

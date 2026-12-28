@@ -18,14 +18,20 @@ wrong, so the agent can correct it within the same turn. Nothing runs.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 
 SERVER = "propose"
 RECORDED = "Recorded. A person will review this proposal before anything changes."
+#: Seconds between looks at whether a turn was cancelled, and how long the agent gets to stop by itself.
+CANCEL_POLL = 0.1
+CANCEL_GRACE = 2
+CANCELLED = "The turn was cancelled."
 
 
 @dataclass(frozen=True)
@@ -65,8 +71,9 @@ class AssistantError(Exception):
 
 
 def validation_errors(schema: dict[str, Any], value: Any) -> list[str]:
-    """Every way `value` breaks `schema`, as short lines, in a stable order."""
-    errors = sorted(Draft202012Validator(schema).iter_errors(value), key=lambda e: list(e.absolute_path))
+    """Every way `value` breaks `schema`, its formats (`date`) included, as short lines, in a stable order."""
+    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    errors = sorted(validator.iter_errors(value), key=lambda e: list(e.absolute_path))
     return [f"{'/'.join(str(p) for p in e.absolute_path) or '(input)'}: {e.message}" for e in errors]
 
 
@@ -135,8 +142,11 @@ class Assistant:
         )
 
     async def aturn(self, instructions: str, message: str, tools: Sequence[ProposalTool],
-                    session: str | None = None) -> Turn:
-        """One turn: send `message`, and gather the text and the valid proposals until the result."""
+                    session: str | None = None, cancel: threading.Event | None = None) -> Turn:
+        """One turn: send `message`, and gather the text and the valid proposals until the result.
+
+        Setting `cancel` stops it: the agent is interrupted, its program ended, and the turn is an error.
+        """
         from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage, TextBlock
 
         recorder = Recorder(tools)
@@ -144,8 +154,11 @@ class Assistant:
         client = (self._client_factory or ClaudeSDKClient)(options)
         texts: list[str] = []
         result: Any = None
+        watch: asyncio.Task | None = None
         try:
             async with asyncio.timeout(self.timeout) as limit:
+                if cancel is not None:
+                    watch = asyncio.create_task(_stop_when(cancel, client, limit))
                 await client.connect()
                 await client.query(message)
                 async for msg in client.receive_response():
@@ -156,16 +169,22 @@ class Assistant:
         except AssistantError:
             raise
         except TimeoutError as exc:
+            if cancel is not None and cancel.is_set():
+                raise AssistantError(CANCELLED) from exc
             if limit.expired():
                 raise AssistantError(f"The turn was stopped after {self.timeout:g} seconds.") from exc
             raise AssistantError(f"{type(exc).__name__}: {exc}") from exc
         except Exception as exc:  # the SDK's own errors: CLI not found, process failed, bad JSON
             raise AssistantError(f"{type(exc).__name__}: {exc}") from exc
         finally:
+            if watch is not None:
+                watch.cancel()
             try:
                 await client.disconnect()
             except Exception:  # noqa: BLE001 - closing must not hide the turn's own outcome
                 pass
+        if cancel is not None and cancel.is_set():
+            raise AssistantError(CANCELLED)
         if result is None:
             raise AssistantError("The turn ended without a result.")
         if result.is_error and not any(t.strip() for t in texts):
@@ -175,7 +194,18 @@ class Assistant:
                     calls=recorder.calls, is_error=bool(result.is_error))
 
     def turn(self, instructions: str, message: str, tools: Sequence[ProposalTool],
-             session: str | None = None) -> Turn:
+             session: str | None = None, cancel: threading.Event | None = None) -> Turn:
         """`aturn`, for synchronous callers (a service running in a worker thread)."""
-        return asyncio.run(self.aturn(instructions, message, tools, session))
+        return asyncio.run(self.aturn(instructions, message, tools, session, cancel))
+
+
+async def _stop_when(cancel: threading.Event, client: Any, limit: asyncio.Timeout) -> None:
+    """Once `cancel` is set, interrupt the agent, then end the turn if that did not."""
+    while not cancel.is_set():
+        await asyncio.sleep(CANCEL_POLL)
+    with contextlib.suppress(Exception):  # not connected yet, or it does not answer: ended below
+        async with asyncio.timeout(CANCEL_GRACE):
+            await client.interrupt()
+            await asyncio.sleep(CANCEL_GRACE)  # its last words, and its session, before it is closed
+    limit.reschedule(asyncio.get_running_loop().time())
 

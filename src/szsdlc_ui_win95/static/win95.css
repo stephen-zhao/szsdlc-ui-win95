@@ -484,13 +484,14 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .refine-parent select { width: 100%; }
 /* ✦ Refine: what was said and the drafted items scroll; the reply box and the buttons stay. */
 .assist { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px; }
-.assist-main { flex: 1; min-height: 0; overflow: auto; box-shadow: var(--sunken); background: var(--win); }
-.assist-log { padding: 8px 10px; display: grid; gap: 6px; max-width: 74ch; overflow-wrap: anywhere; }
+.assist-main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; box-shadow: var(--sunken); background: var(--win); }
+.assist-log { flex: none; padding: 8px 10px; display: grid; gap: 6px; max-width: 74ch; overflow-wrap: anywhere; }
 .assist-log > div { display: grid; grid-template-columns: 28px 1fr; gap: 6px; }
 .assist-log .said { white-space: pre-wrap; }
 .assist-log .md { font: inherit; }
 .assist-log .md > :last-child { margin-bottom: 0; }
 .assist-log p { margin: 0; }
+.assist-items:not(:empty) { flex: 1 0 auto; background: var(--face); }
 .assist-item { display: grid; gap: 5px; padding: 8px 10px; background: var(--face); border-top: 1px solid var(--lo); }
 .assist-item label.row > span { width: 64px; flex: none; }
 .assist-item label.row > .field { flex: 1; min-width: 0; }

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import http.client
 import threading
 from contextlib import contextmanager
 
 import pytest
 
-from conftest import szsdlc
+from conftest import refuse_tag, szsdlc
 from szsdlc_ui_win95.project import Project
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import make_server
 from szsdlc_ui_win95.services import Turn, Unavailable
+from szsdlc_ui_win95.web.map_requests import MAX_DRAFT
 from szsdlc_ui_win95.web.wire_model import AssistApplyResponse, AssistTurnResponse
 from test_assist import Scripted, drafted, item
 from test_server import call, token
@@ -78,7 +80,7 @@ def test_every_route_keeps_the_guards(project, path):
     with serving(project) as (post, agent, server):
         assert call(server, "POST", path, body)[0] == 403  # no launch token
         assert post(path, body, {"Origin": "http://evil.example"})[0] == 403
-        assert post(path, b"x" * 70000)[0] == 413
+        assert post(path, b"x" * (MAX_DRAFT * 1024 + 1))[0] == 413
         assert post(path, b"not json")[0] == 400
         assert post(path, {**body, "model": "x"})[0] == 400  # nothing it does not know
         assert post(path.replace("/proj/", "/nope/"), body)[0] == 404
@@ -123,14 +125,50 @@ def test_refusals_are_problems(project):
     assert len(Project(project).rows()) == 5
 
 
-def test_a_list_refused_part_way_is_not_an_error(project):
+def test_a_list_refused_part_way_is_not_an_error(project, monkeypatch):
     """What ran stays, so the answer is a 200 that names it, and the refusal beside it."""
     seen = Project(project).entity("IDEA-0001")["hash"]
+    refuse_tag(monkeypatch, "nope")
     with serving(project) as (post, _, _server):
-        status, _, out = post(APPLY, {"ref": "IDEA-0001", "expect": seen, "items": [item(fields={"opened": "soon"})]})
-    assert status == 200 and [r["op"] for r in out["ran"]] == ["refine"] and len(out["made"]) == 1
-    assert out["refusal"]["refusal"]["class"] == "bad_input"
-    AssistApplyResponse.model_validate(out)
+        status, _, out = post(APPLY, {"ref": "IDEA-0001", "expect": seen, "items": [item(tags=["nope"])]})
+        assert status == 200 and [r["op"] for r in out["ran"]] == ["refine", "body_set"] and len(out["made"]) == 1
+        assert out["refusal"]["refusal"]["class"] == "bad_input"
+        AssistApplyResponse.model_validate(out)
+        # What is left goes back as it came, once corrected.
+        left = out["left"]
+        left["items"][0]["tags"] = []
+        left["items"][0]["parent"] = "EPIC-0001"
+        status, _, done = post(APPLY, {"ref": "IDEA-0001", **left})
+        assert status == 200 and done["left"] is None and done["made"] == []
+        assert done["entity"]["id"] == out["made"][0] and done["entity"]["parent"] == "EPIC-0001"
+
+
+def test_a_long_draft_fits(project):
+    """Several items' text is more than one edit's, so these routes take more (and an edit still does not)."""
+    long = item(body="A long line.\n" * 8000)
+    with serving(project, drafted(item()), drafted(long)) as (post, _, _server):
+        draft = post(REFINE, {"items": [long]})[2]
+        again = post(REPLY, {"message": "Go on", "items": [long]})[2]
+        assert post(APPLY, {"ref": "IDEA-0001", "expect": draft["expect"], "items": again["items"]})[0] == 200
+        assert post("/api/p/proj/capture", {"text": long["body"]})[0] == 413
+
+
+def test_the_agent_is_stopped_when_the_page_stops_waiting(project):
+    started, stopped = threading.Event(), threading.Event()
+
+    class Slow:
+        def turn(self, instructions, message, tool, session=None, cancel=None):
+            started.set()
+            if cancel.wait(10):
+                stopped.set()
+            raise Unavailable("The agent did not answer", "The turn was cancelled.")
+
+    with serving(project, assistant=Slow()) as (_post, _, server):
+        page = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        page.request("POST", REFINE, body=b"{}", headers={"X-Viewer-Token": token(server)})
+        assert started.wait(5) and not stopped.wait(0.5)  # it works for as long as the page waits
+        page.close()
+        assert stopped.wait(5)
 
 
 def test_an_agent_that_does_not_answer_is_a_502_with_its_reason(project):

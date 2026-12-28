@@ -8,13 +8,15 @@ the model is missing. This proves the wiring with no model and no key.
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 
 import pytest
 
 pytest.importorskip("claude_agent_sdk")
 
-from agent_gateway import Assistant, AssistantError, Call, ProposalTool  # noqa: E402
+from agent_gateway import Assistant, AssistantError, Call, ProposalTool, assistant  # noqa: E402
 
 SCHEMA = {"type": "object", "required": ["title"], "additionalProperties": False,
           "properties": {"title": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}}
@@ -79,6 +81,33 @@ def test_a_turn_that_takes_too_long_is_stopped(claude, monkeypatch):
     with pytest.raises(AssistantError, match="stopped after 1 seconds"):
         Assistant(cli_path=str(exe), timeout=1).turn("Be brief.", "x", [TOOL])
     assert time.monotonic() - began < 30, "it does not wait for the program"
+
+
+def test_a_cancelled_turn_ends_its_program(claude, monkeypatch):
+    exe, log = claude
+    monkeypatch.setenv("STUB_HANG", "1")
+    monkeypatch.setattr(assistant, "CANCEL_GRACE", 0.2)
+    pid = log.with_name("stub.pid")
+    monkeypatch.setenv("STUB_PID", str(pid))
+    cancel = threading.Event()
+
+    def when_running():
+        while not pid.exists():
+            time.sleep(0.05)
+        cancel.set()
+
+    threading.Thread(target=when_running, daemon=True).start()
+    began = time.monotonic()
+    with pytest.raises(AssistantError, match="cancelled"):
+        Assistant(cli_path=str(exe)).turn("Be brief.", "x", [TOOL], cancel=cancel)
+    assert time.monotonic() - began < 30, "it does not wait for the program"
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid.read_text(encoding="utf-8")), 0)
+
+
+def test_a_turn_nobody_cancels_is_as_before(claude):
+    turn = Assistant(cli_path=str(claude[0])).turn("Be brief.", "x", [TOOL], cancel=threading.Event())
+    assert len(turn.calls) == 1 and not turn.is_error
 
 
 def test_a_failed_turn_says_why(claude, monkeypatch):

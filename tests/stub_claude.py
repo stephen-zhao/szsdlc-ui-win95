@@ -11,10 +11,12 @@ tell a resumed turn from a fresh one.
 What it proposes fits the tool: `{title, tags}`, or a list of `items` when the
 tool's schema asks for one, of the type $STUB_TYPE names (default: the first
 the schema allows). $STUB_FAIL makes it fail as Claude Code does when it is not
-signed in; $STUB_HANG makes it never answer. The log is optional.
+signed in; $STUB_HANG makes it never answer. $STUB_PID names a file for its
+process id, written once it has the message. The log is optional.
 
 A message can also say how its own turn goes, for a test that drives the page:
-`!fail WHY` fails, `!talk TEXT` answers without proposing, `!slow` takes a while.
+`!fail WHY` fails, `!talk TEXT` answers without proposing, `!slow` takes a while,
+and `!slowfail WHY` takes one to fail.
 """
 
 from __future__ import annotations
@@ -101,10 +103,17 @@ def main() -> None:
             elif msg.get("type") == "user":
                 log["user"] = msg["message"]["content"]
                 order, _, words = str(log["user"]).split("\n")[0].partition(" ")
+                if os.environ.get("STUB_PID"):
+                    with open(os.environ["STUB_PID"] + ".new", "w", encoding="utf-8") as fh:
+                        fh.write(str(os.getpid()))
+                    os.replace(os.environ["STUB_PID"] + ".new", os.environ["STUB_PID"])
                 if os.environ.get("STUB_HANG"):
                     time.sleep(60)
                 elif order == "!fail" or os.environ.get("STUB_FAIL"):
                     talk(words if order == "!fail" else os.environ["STUB_FAIL"], is_error=True)
+                elif order == "!slowfail":
+                    time.sleep(3)
+                    talk(words, is_error=True)
                 elif order == "!talk":
                     talk(words)
                 else:

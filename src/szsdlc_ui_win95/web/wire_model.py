@@ -202,6 +202,8 @@ class AssistRefineRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     #: The person's own words on what they want of it.
     note: StrictStr | None = None
+    #: A draft to go on from, when the conversation it came from is gone.
+    items: list[AssistItem] | None = None
 
 
 class AssistReplyRequest(BaseModel):
@@ -232,12 +234,19 @@ class AssistTurnResponse(BaseModel):
     ops: list[Operation] | None
 
 
+class AssistApplyItem(AssistItem):
+    """An item to make, or to finish when an earlier Apply was refused after making it."""
+    #: The id it was made as, and that item's hash.
+    made: StrictStr | None = None
+    expect: StrictStr | None = None
+
+
 class AssistApplyRequest(BaseModel):
     """Make the reviewed items from the idea `ref`."""
     model_config = ConfigDict(extra="forbid")
     ref: StrictStr
     expect: StrictStr
-    items: list[AssistItem]
+    items: list[AssistApplyItem]
 
 
 class AppliedOperation(BaseModel):
@@ -254,14 +263,22 @@ class ApplyRefusal(BaseModel):
     refusal: dict
 
 
+class AssistLeft(BaseModel):
+    """What a refused Apply did not finish. Send it back, with the idea's `ref`, to go on."""
+    expect: str
+    items: list[AssistApplyItem]
+
+
 class AssistApplyResponse(BaseModel):
     """What was made. A list refused before anything ran is a problem instead."""
-    #: The first new item, as it is now.
+    #: The first item it made or finished, as it is now.
     entity: dict
     #: The ids of the new items, in order.
     made: list[str]
     ran: list[AppliedOperation]
     refusal: ApplyRefusal | None
+    #: Null when everything ran.
+    left: AssistLeft | None
     changes: ChangesResponse
     findings: FindingCounts | None = None
 

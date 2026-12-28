@@ -173,9 +173,13 @@ agent draft the work an idea should become:
 
 **The agent only proposes.** Nothing is written before Apply, and it has no
 tools of its own: no shell, no files, none of your Claude Code settings,
-plugins or hooks. If the idea changed since the draft was made, Apply makes
-nothing and says so. **Stop** stops the waiting; the agent still finishes that
-turn.
+plugins or hooks. **Stop**, or closing the window, ends its turn.
+
+**Your draft is kept until it is made.** If the idea changed since the draft
+was made, Apply makes nothing and says so. If szsdlc refuses a step part way,
+the window says what was made and keeps the rest, for you to correct and apply
+again. After the viewer restarts, a reply goes on from the draft as you edited
+it.
 
 ### Turning them on
 
@@ -303,7 +307,9 @@ item.
 `POST …/entities/<ref>/assist/refine` (a draft) and `POST
 /api/p/<project>/assist/<session>/reply` (a change to it), which write nothing,
 and `POST /api/p/<project>/assist/apply`, which makes the reviewed items. A
-turn answers when it ends, and 502 means the agent did not answer.
+turn answers when it ends, a client that goes away ends it, and 502 means the
+agent did not answer. When a step is refused part way, `left` in the answer to
+apply is what to correct and send again.
 
 ## Develop
 
