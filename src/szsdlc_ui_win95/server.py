@@ -22,6 +22,9 @@ Routes (every project route is scoped by project id):
     POST /api/p/<id>/entities/<ref>/tag  {expect, tags}  szsdlc tag (and /untag)
     POST /api/p/<id>/capture  {text, type?}  szsdlc capture: a thought into an intake type
     POST /api/p/<id>/entities/<ref>/refine  {expect, into, title?, parent?}  szsdlc refine, then link to a parent
+    POST /api/p/<id>/entities/<ref>/assist/refine  {note?}  an agent drafts what an idea should become; writes nothing
+    POST /api/p/<id>/assist/<session>/reply  {message, items?}  ask for a change to that draft
+    POST /api/p/<id>/assist/apply  {ref, expect, items}  make the reviewed items, through szsdlc
     POST /api/p/<id>/send                szsdlc sync, once: send unsent changes
     GET  /api/openapi.json               the API, described
 
@@ -46,7 +49,7 @@ import os
 import secrets
 
 from .registry import Registry
-from .services import ViewerService
+from .services import Assistant, AssistService, ViewerService
 from .web.app import CSP, STATIC, create_app
 from .web.server import Server
 
@@ -59,9 +62,11 @@ def meta() -> dict:
 
 
 def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8095, *,
-                allow_open: bool = True, read_only: bool = False, verbose: bool = False) -> Server:
-    """A configured server, not yet serving. Port 0 picks a free port."""
+                allow_open: bool = True, read_only: bool = False, verbose: bool = False,
+                assistant: Assistant | None = None) -> Server:
+    """A configured server, not yet serving. Port 0 picks a free port. Without an `assistant`, no agentic action."""
     token = secrets.token_urlsafe(24)
     service = ViewerService(registry, allow_open=allow_open, read_only=read_only)
-    app = create_app(service, allowed_hosts=frozenset({"127.0.0.1", "localhost", "::1", host}), token=token)
+    app = create_app(service, AssistService(service, assistant), token=token,
+                     allowed_hosts=frozenset({"127.0.0.1", "localhost", "::1", host}))
     return Server(app, host, port, token=token, verbose=verbose or bool(os.environ.get("SZUI_LOG")))

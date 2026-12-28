@@ -10,14 +10,17 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Request
 
 from .. import __version__
-from ..services import ServiceError, ViewerService
+from ..services import AssistService, ServiceError, ViewerService
 from .asgi import Harden
-from .map_requests import (body_schema, capture_args, drop_args, open_project_args, query, refine_args, refresh_args, set_args,
-                           tag_args, write_guard)
+from .map_requests import (assist_apply_args, assist_refine_args, assist_reply_args, body_schema, capture_args,
+                           drop_args, open_project_args, query, refine_args, refresh_args, set_args, tag_args,
+                           write_guard)
 from .map_responses import Refused, problem, refusal, send, send_json
-from .wire_model import (CaptureRequest, ChangesResponse, DropRequest, EditResponse, FindingsResponse, ListProjectsResponse, MetaResponse,
-                         OpenProjectRequest, OpenProjectResponse, RefineRequest, RefineResponse, RefreshRequest,
-                         RefreshResponse, SendResponse, SetRequest, TagRequest)
+from .wire_model import (AssistApplyRequest, AssistApplyResponse, AssistRefineRequest, AssistReplyRequest,
+                         AssistTurnResponse, CaptureRequest, ChangesResponse, DropRequest, EditResponse,
+                         FindingsResponse, ListProjectsResponse, MetaResponse, OpenProjectRequest,
+                         OpenProjectResponse, RefineRequest, RefineResponse, RefreshRequest, RefreshResponse,
+                         SendResponse, SetRequest, TagRequest)
 
 STATIC = Path(str(resources.files("szsdlc_ui_win95") / "static")).resolve()
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
@@ -27,7 +30,7 @@ HEADERS = {"Server": f"szsdlc-ui-win95/{__version__}", "X-Content-Type-Options":
            "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP}
 
 
-def create_app(service: ViewerService, *, allowed_hosts: frozenset[str], token: str) -> FastAPI:
+def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: frozenset[str], token: str) -> FastAPI:
     """The app. Every error is the viewer's application/problem+json, never FastAPI's own shapes."""
     app = FastAPI(title="szsdlc-ui-win95", version=__version__, docs_url=None, redoc_url=None,
                   openapi_url="/api/openapi.json", redirect_slashes=False)
@@ -150,6 +153,29 @@ def create_app(service: ViewerService, *, allowed_hosts: frozenset[str], token: 
         service.ensure_can_edit()
         service.known(pid)
         return send_json(service.drop(pid, ref, **drop_args(body)))
+
+    # Agentic work (✦): an agent drafts, a person reviews, and only apply writes.
+    # Refused first when read-only or when no agent is configured.
+    @app.post("/api/p/{pid}/entities/{ref}/assist/refine", response_model=AssistTurnResponse,
+              openapi_extra=body_schema(AssistRefineRequest))
+    def assist_refine(pid: str, ref: str, body: dict = Depends(write_body)):
+        assist.ensure_available()
+        service.known(pid)
+        return send_json(assist.refine(pid, ref, **assist_refine_args(body)))
+
+    @app.post("/api/p/{pid}/assist/{session}/reply", response_model=AssistTurnResponse,
+              openapi_extra=body_schema(AssistReplyRequest))
+    def assist_reply(pid: str, session: str, body: dict = Depends(write_body)):
+        assist.ensure_available()
+        service.known(pid)
+        return send_json(assist.reply(pid, session, **assist_reply_args(body)))
+
+    @app.post("/api/p/{pid}/assist/apply", response_model=AssistApplyResponse,
+              openapi_extra=body_schema(AssistApplyRequest))
+    def assist_apply(pid: str, body: dict = Depends(write_body)):
+        assist.ensure_available()
+        service.known(pid)
+        return send_json(assist.apply(pid, **assist_apply_args(body)))
 
     @app.post("/api/p/{pid}/send", response_model=SendResponse)
     def send_changes(pid: str, body: dict = Depends(write_body)):

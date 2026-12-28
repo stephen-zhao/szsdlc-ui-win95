@@ -18,7 +18,8 @@ from fastapi import Request
 from pydantic import BaseModel, ValidationError
 
 from .map_responses import Refused, problem
-from .wire_model import CaptureRequest, DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, SetRequest, TagRequest
+from .wire_model import (AssistApplyRequest, AssistItem, AssistRefineRequest, AssistReplyRequest, CaptureRequest,
+                         DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, SetRequest, TagRequest)
 
 MAX_BODY = 65536
 
@@ -114,3 +115,24 @@ def drop_args(body: dict) -> dict:
     """A Drop body as the service's keyword arguments."""
     asked = validated(DropRequest, body)
     return {"reason": asked.reason, "expect": asked.expect}
+
+
+def _items(asked: list[AssistItem]) -> list[dict]:
+    return [item.model_dump() for item in asked]
+
+
+def assist_refine_args(body: dict) -> dict:
+    """An assisted Refine body as the service's keyword arguments."""
+    return {"note": validated(AssistRefineRequest, body).note}
+
+
+def assist_reply_args(body: dict) -> dict:
+    """A reply to a draft as the service's keyword arguments."""
+    asked = validated(AssistReplyRequest, body)
+    return {"message": asked.message, "items": None if asked.items is None else _items(asked.items)}
+
+
+def assist_apply_args(body: dict) -> dict:
+    """An Apply body as the service's keyword arguments."""
+    asked = validated(AssistApplyRequest, body)
+    return {"ref": asked.ref, "items": _items(asked.items), "expect": asked.expect}

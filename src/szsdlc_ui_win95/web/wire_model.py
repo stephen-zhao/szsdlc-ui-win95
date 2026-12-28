@@ -148,6 +148,91 @@ class RefineResponse(EditResponse):
     link_refusal: dict | None = None
 
 
+# -- agentic work (✦) --------------------------------------------------------
+# An agent drafts items from an idea; a person reviews them; applying makes them.
+
+class AssistItem(BaseModel):
+    """One item of a draft. The type, parent and fields are the project's own, by name and id."""
+    model_config = ConfigDict(extra="forbid")
+    type: StrictStr
+    title: StrictStr
+    #: The item's whole text, in Markdown.
+    body: StrictStr = ""
+    #: The item this belongs under, by the project's parent relation.
+    parent: StrictStr | None = None
+    tags: list[StrictStr] = []
+    fields: dict[str, StrictStr] = {}
+
+
+class AssistRefineRequest(BaseModel):
+    """Draft what an idea should become. Nothing is written."""
+    model_config = ConfigDict(extra="forbid")
+    #: The person's own words on what they want of it.
+    note: StrictStr | None = None
+
+
+class AssistReplyRequest(BaseModel):
+    """Ask for a change to a draft, or about it."""
+    model_config = ConfigDict(extra="forbid")
+    message: StrictStr
+    #: The draft as the person has edited it, so a reply keeps their edits.
+    items: list[AssistItem] | None = None
+
+
+class Operation(BaseModel):
+    """One szsdlc operation. In `params`, `$n` is the item the nth operation of the list makes."""
+    op: str
+    params: dict
+
+
+class AssistTurnResponse(BaseModel):
+    """What the agent answered: words, and a draft unless it only talked."""
+    #: To reply in.
+    session: str
+    text: str
+    #: The idea, and its hash when this was drafted: pass both on to apply.
+    ref: str
+    expect: str
+    #: The whole draft; null when this turn proposed nothing, and the last draft stands.
+    items: list[AssistItem] | None
+    #: What applying `items` as they are would run, to show.
+    ops: list[Operation] | None
+
+
+class AssistApplyRequest(BaseModel):
+    """Make the reviewed items from the idea `ref`."""
+    model_config = ConfigDict(extra="forbid")
+    ref: StrictStr
+    expect: StrictStr
+    items: list[AssistItem]
+
+
+class AppliedOperation(BaseModel):
+    op: str
+    #: szsdlc's own result for the operation.
+    result: dict
+
+
+class ApplyRefusal(BaseModel):
+    """The refusal that stopped a list part way; what ran before it stays."""
+    problem: str
+    fix: str | None = None
+    #: szsdlc's refusal as data.
+    refusal: dict
+
+
+class AssistApplyResponse(BaseModel):
+    """What was made. A list refused before anything ran is a problem instead."""
+    #: The first new item, as it is now.
+    entity: dict
+    #: The ids of the new items, in order.
+    made: list[str]
+    ran: list[AppliedOperation]
+    refusal: ApplyRefusal | None
+    changes: ChangesResponse
+    findings: FindingCounts | None = None
+
+
 class SendResponse(BaseModel):
     #: The views redrawn before sending.
     changed: list[str]

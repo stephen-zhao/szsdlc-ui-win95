@@ -101,13 +101,13 @@ class AssistService:
     # -- the operations ---------------------------------------------------------
     def refine(self, pid: str, ref: str, *, note: str | None = None) -> dict:
         """A first draft of what an idea should become, with the person's `note` to steer it."""
-        self._ensure_available()
+        self.ensure_available()
         message = (note or "").strip() or "Draft what this idea should become."
         return self._turn(_Conversation(pid, ref), message)
 
     def reply(self, pid: str, session: str, message: str, *, items: Sequence[Mapping[str, Any]] | None = None) -> dict:
         """Continue a draft. `items` is the draft as the person has edited it, so their edits are kept."""
-        self._ensure_available()
+        self.ensure_available()
         if not message.strip():
             raise Invalid("Nothing to say", "Write what should change.")
         with self._lock:
@@ -127,14 +127,15 @@ class AssistService:
 
     def apply(self, pid: str, ref: str, items: Sequence[Mapping[str, Any]], *, expect: str) -> dict:
         """Make the reviewed items from the idea `ref`, refused if it changed since `expect`."""
-        self._ensure_available()
+        self.ensure_available()
         project = self.viewer.project(pid)
         idea = _idea(project, ref)
         tidy = checked(project.schema, project.rows(), items)
         return self.viewer.apply(pid, operations(idea["id"], tidy, expect, project.schema["parent_relation"]))
 
     # -- one turn ---------------------------------------------------------------
-    def _ensure_available(self) -> None:
+    def ensure_available(self) -> None:
+        """Refused when nothing may be edited, or when no agent was configured."""
         self.viewer.ensure_can_edit()
         if self.assistant is None:
             raise Forbidden("Agentic actions are not configured", "This viewer was started without an agent.",
@@ -170,7 +171,8 @@ def _idea(project: Project, ref: str) -> dict:
         raise NotFound("No such entity", ref)
     kind = next(t for t in project.schema["types"] if t["prefix"] == idea["type"])
     if not kind["flags"]["intake"]:
-        raise Invalid("Nothing to refine", f"{idea['id']} is a {kind['label'].lower()}, not something captured to refine.")
+        raise Invalid("Nothing to refine",
+                      f"{idea['id']} is a {kind['label'].lower()}, not something captured to refine.")
     if any(s["abandoned"] for s in kind["workflow"]["statuses"] if s["name"] == idea["status"]):
         raise Invalid("Nothing to refine", f"{idea['id']} is {idea['status']}, so it is not refined further.")
     return idea
