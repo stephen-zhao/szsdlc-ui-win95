@@ -60,6 +60,8 @@ const { chromium } = require('playwright');
     await page.waitForSelector(`${W} .assist-log .theirs:has-text("Proposed: Refine with an agent")`);
     same('items in the project', (await rows()).length, before);
     same('unsent edits', await unsent(), 0);
+    await page.click('#tray-unsent');  // it counts as unsaved work
+    await page.click(`.menu button[data-label="✦ Refine ${IDEA}"]`);
   });
   await step('the draft is edited; a type that takes no parent shows none', async () => {
     await page.selectOption(field('Parent'), 'EPIC-0001');
@@ -146,6 +148,9 @@ const { chromium } = require('playwright');
     await page.click(button('Cancel'));
     await page.click('.window.dialog:has-text("Discard this draft?") button:has-text("Discard")');
     await page.waitForSelector(W, { state: 'detached' });
+    await page.click('#tray-unsent');
+    same('the discarded draft in the tray', await page.locator('.menu button[data-label^="✦"]').count(), 0);
+    await page.keyboard.press('Escape');
     await menu();
     same('a discarded draft', await page.locator(`${W} .assist-item`).count(), 0);
   });

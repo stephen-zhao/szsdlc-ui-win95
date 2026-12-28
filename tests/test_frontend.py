@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import szsdlc
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import STATIC, make_server
 from test_locations import remote  # noqa: F401  (a fixture: a bare repository holding the project)
@@ -101,6 +102,30 @@ def test_editing_in_a_real_browser(remote):  # noqa: F811
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         script = Path(__file__).with_name("smoke_edit.js")
+        result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/"],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_drafts_count_as_unsaved_work_in_a_real_browser(project, tmp_path):
+    """Open editors with unsaved text, over two projects: tray, Shut down, leaving, switching (WI-0091)."""
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    second = tmp_path / "second"
+    second.mkdir()
+    szsdlc(second, "init")
+    registry = Registry()
+    registry.add(project)
+    registry.add(second)
+    server = make_server(registry, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        script = Path(__file__).with_name("smoke_drafts.js")
         result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/"],
                                 capture_output=True, text=True, timeout=180)
         assert result.returncode == 0, result.stdout + result.stderr
