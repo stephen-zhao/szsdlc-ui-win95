@@ -70,12 +70,16 @@ and capture rather than discuss and forget.
 - **How:** take them with Playwright (preinstalled in cloud sessions) against a
   throwaway project, never a real store, at `deviceScaleFactor: 2` and a
   stated viewport (1366×860 unless the change is about size). Commit the PNGs
-  to the PR branch under `.github/pr-screenshots/<branch>/`, embed them in the
-  PR description by their commit-SHA URL
-  (`https://raw.githubusercontent.com/stephen-zhao/szsdlc-ui-win95/<sha>/.github/pr-screenshots/<branch>/<name>.png`),
-  which keeps working after the files go, then delete the folder in the PR's
-  last commit so `main` never carries them. Name each image for what it shows
-  (`tray-menu-before.png`, `tray-menu-after.png`).
+  to the PR branch under `.github/pr-screenshots/<branch>/`, then delete the
+  folder in the PR's last commit so `main` never carries them.
+- **Name each image for what it shows,** in letters, digits, `.`, `_` and `-`.
+  `tray-menu-before.png` and `tray-menu-after.png` are shown side by side.
+- **The Screenshots comment shows them.** CI posts it on the PR and keeps it up
+  to date, also after the folder is deleted. In the PR description, name each
+  image and say in words what it shows.
+- **An agent in a cloud session cannot embed images** in what it posts to
+  GitHub: they are removed on the way out, on purpose. Do not look for a way
+  around that; the comment is the way to show them.
 - A PR with no visible change (server only, tests, refactors that render the
   same) says so in its description instead.
 
