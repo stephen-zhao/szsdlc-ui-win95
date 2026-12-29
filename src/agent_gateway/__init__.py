@@ -7,15 +7,21 @@ of each proposal tool, and the context to work from. The agent may only
 *propose*: a proposal tool validates its input and records it, and nothing
 runs. What a proposal means, and applying it, is the caller's business.
 
-WI-0088 needs one runner, Claude Code on this machine through the Agent SDK.
-WI-0089 grows this package into the shared gateway (addressing, protocol,
-runners, the HTTP binding).
+A `Gateway` holds the targets a config file lists (`load`): Claude Code on this
+computer, or on another over SSH. A caller names a target and never a host or
+a program. `check` tries each one for real.
+
+What is still to come, for other tools to share it, is WI-0116: opening and
+finding sessions, a protocol, and an HTTP service.
 """
 
 from __future__ import annotations
 
 from .assistant import Assistant
+from .checks import check
 from .contract import AssistantError, Call, Feature, ProposalTool, Turn
 from .runners import Local
+from .targets import ConfigError, Gateway, load
 
-__all__ = ["Assistant", "AssistantError", "Call", "Feature", "Local", "ProposalTool", "Turn"]
+__all__ = ["Assistant", "AssistantError", "Call", "ConfigError", "Feature", "Gateway", "Local", "ProposalTool", "Turn",
+           "check", "load"]

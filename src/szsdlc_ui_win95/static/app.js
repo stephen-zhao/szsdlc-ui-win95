@@ -96,9 +96,9 @@
     refine: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/refine', body),
     // Agentic work (✦): an agent drafts from an idea and changes its draft; neither
     // writes anything. Then what the person reviewed is made, through szsdlc.
-    assistRefine: (pid, ref, body, signal) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/assist/refine', body, signal),
+    assist: (pid, ref, feature, body, signal) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/assist/' + feature, body, signal),
     assistReply: (pid, session, body, signal) => post(P(pid) + 'assist/' + encodeURIComponent(session) + '/reply', body, signal),
-    assistApply: (pid, body) => post(P(pid) + 'assist/apply', body),
+    assistApply: (pid, ref, feature, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/assist/' + feature + '/apply', body),
     // szsdlc drop: abandon an item, with a reason.
     drop: (pid, ref, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/drop', body),
     // szsdlc schedule: place an item on a roadmap.
@@ -1260,6 +1260,7 @@
     if (!canAssist(r)) return null;
     const pid = S.pid, ref = r.id, types = refineTypes();
     const from = winOf(src) || explorerFor(src);
+    const where = META.agents.refine;  // the computer that answers, by the name the viewer was given for it
     let waiting = null;  // the turn being waited for: { abort, timer }
     const w = openWindow({ key: 'assist:' + ref, title: `✦ Refine ${ref}`, icon: typeIcon(typeOf(r)), width: 680, height: 580, status: true, onclose: () => settle() });
     if (w.reused) return w;
@@ -1301,13 +1302,13 @@
       bApply.disabled = on;
       say.disabled = on;
       cards.querySelectorAll('input, select, textarea, button').forEach((x) => { x.disabled = on; });
-      w.setStatus([drafted ? `${d.items.length} item${d.items.length === 1 ? '' : 's'} ${d.made.length ? 'left' : 'drafted'}` : 'Nothing drafted yet', d.made.length ? `${d.made.join(', ')} made` : 'Nothing is written yet']);
+      w.setStatus([drafted ? `${d.items.length} item${d.items.length === 1 ? '' : 's'} ${d.made.length ? 'left' : 'drafted'}` : 'Nothing drafted yet', d.made.length ? `${d.made.join(', ')} made` : 'Nothing is written yet', `✦ Runs on ${where}`]);
       draftsChanged();
     }
     function paintLog() {
       log.replaceChildren(...(d.log.length ? d.log.map((x) => h('div', { class: x.mine ? 'mine' : 'theirs' },
         h('b', null, x.mine ? 'You' : '✦'), x.mine ? h('div', { class: 'said' }, x.text) : renderMarkdown(x.text, { root: 'sdlc', path: '' })))
-        : [h('p', null, 'An agent reads ', h('b', null, `${ref} ${plain(r.title)}`), ' and drafts the work it should become. You can edit the draft, or ask for changes, before anything is made.')]));
+        : [h('p', null, `An agent on ${where} reads `, h('b', null, `${ref} ${plain(r.title)}`), ' and drafts the work it should become. You can edit the draft, or ask for changes, before anything is made.')]));
     }
     // One card per item. Its inputs write straight to the draft, so what is on screen is what is sent.
     function paintItems() {
@@ -1384,9 +1385,9 @@
       paint();
       let out = null, failed = null;
       try {
-        const items = d.items.length ? d.items : null;
-        const start = () => hub.assistRefine(pid, ref, { note: text || null, items }, mine.abort.signal);
-        out = !session ? await start() : await hub.assistReply(pid, session, { message: text, items }, mine.abort.signal).catch((err) => {
+        const draft = d.items.length ? { items: d.items } : null;
+        const start = () => hub.assist(pid, ref, 'refine', { note: text || null, draft }, mine.abort.signal);
+        out = !session ? await start() : await hub.assistReply(pid, session, { message: text, draft }, mine.abort.signal).catch((err) => {
           if (err.status !== 404) throw err;
           return start();  // the viewer restarted, or let the conversation go: a new one goes on from this draft
         });
@@ -1402,7 +1403,7 @@
       if (text) d.log.push({ mine: true, text });
       if (out.text.trim()) d.log.push({ text: out.text });
       // An answer that only talked leaves the draft, and what it was drafted from, as they are.
-      if (out.items) { d.items = out.items; d.expect = out.expect; }
+      if (out.draft) { d.items = out.draft.items; d.expect = out.expect; }
       say.value = d.text = '';
       keep();
       paintLog();
@@ -1423,7 +1424,7 @@
       waiting = { abort: new AbortController() };  // holds every control, and is not stopped: a write is quick
       paint();
       let out;
-      try { out = await hub.assistApply(pid, { ref, expect: d.expect, items: d.items }); } catch (err) {
+      try { out = await hub.assistApply(pid, ref, 'refine', { expect: d.expect, draft: { items: d.items } }); } catch (err) {
         waiting = null;
         paint();
         if (err.refusal?.class === 'stale_precondition' && d.made.length) {
@@ -1440,7 +1441,7 @@
       waiting = null;
       const made = [...d.made, ...out.made];
       if (out.left) {  // refused part way: what is not done stays here, to correct and go on with
-        d = { ...d, made, expect: out.left.expect, items: out.left.items };
+        d = { ...d, made, expect: out.left.expect, items: out.left.draft.items };
         keep();
         paintItems();
         show(`${made.join(', ')} ${made.length === 1 ? 'was' : 'were'} made. szsdlc refused the next step: ${out.refusal.problem} What is left is below: correct it, and press Apply to go on.`);

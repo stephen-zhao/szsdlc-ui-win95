@@ -32,7 +32,7 @@ def main() -> int:
         arguments = far[far.index("sh", 4) + 4:]  # after the script: sh, program, directory, limit
         stub = Path(__file__).with_name("stub_claude.py")
         env = {**os.environ, "STUB_LOG": str(home / "stub.json")}
-        return subprocess.run([sys.executable, "-I", str(stub), *arguments], env=env).returncode
+        return subprocess.run([sys.executable, "-I", str(stub), *arguments], env=env, check=False).returncode
     shell = os.environ.get("STUB_FAR_SHELL", "/bin/sh")
     os.setsid()
     os.execve(shell, [shell, "-c", command],

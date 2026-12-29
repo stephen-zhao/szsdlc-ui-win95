@@ -26,7 +26,7 @@ class ProposalTool:
 
 @dataclass(frozen=True)
 class Feature:
-    """What a UI command gives the agent to work with.
+    """What a UI command gives the agent to work with, by the command's `name`.
 
     `instructions` are the command's own and fixed: they go on the program's
     command line, which others on that computer can read and which Windows
@@ -35,6 +35,7 @@ class Feature:
     session remembers it, so a reply gives it again only when it changed.
     """
 
+    name: str
     instructions: str
     tools: Sequence[ProposalTool]
     context: str = ""

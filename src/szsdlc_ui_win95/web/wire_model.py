@@ -7,6 +7,8 @@ Handlers render responses themselves, so the bytes stay exactly the viewer's.
 
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, ConfigDict, RootModel, StrictBool, StrictFloat, StrictInt, StrictStr
 
 
@@ -25,6 +27,8 @@ class MetaResponse(BaseModel):
     readonly: bool
     #: Whether agentic actions (✦) can be used: an agent is configured, and editing is on.
     agentic: bool
+    #: By agentic action, the name of the computer that answers for it. Empty when none can be used.
+    agents: dict[str, str]
 
 
 class ListProjectsResponse(RootModel[list[ProjectSummary]]):
@@ -184,26 +188,16 @@ class RefineResponse(EditResponse):
 # -- agentic work (✦) --------------------------------------------------------
 # An agent drafts items from an idea; a person reviews them; applying makes them.
 
-class AssistItem(BaseModel):
-    """One item of a draft. The type, parent and fields are the project's own, by name and id."""
-    model_config = ConfigDict(extra="forbid")
-    type: StrictStr
-    title: StrictStr
-    #: The item's whole text, in Markdown.
-    body: StrictStr = ""
-    #: The item this belongs under, by the project's parent relation.
-    parent: StrictStr | None = None
-    tags: list[StrictStr] = []
-    fields: dict[str, StrictStr] = {}
+# A draft is an object whose shape is the feature's own, and its contract checks it (services/assist.py).
 
 
-class AssistRefineRequest(BaseModel):
-    """Draft what an idea should become. Nothing is written."""
+class AssistStartRequest(BaseModel):
+    """Have something drafted about an item. Nothing is written."""
     model_config = ConfigDict(extra="forbid")
     #: The person's own words on what they want of it.
     note: StrictStr | None = None
     #: A draft to go on from, when the conversation it came from is gone.
-    items: list[AssistItem] | None = None
+    draft: dict[str, Any] | None = None
 
 
 class AssistReplyRequest(BaseModel):
@@ -211,7 +205,7 @@ class AssistReplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: StrictStr
     #: The draft as the person has edited it, so a reply keeps their edits.
-    items: list[AssistItem] | None = None
+    draft: dict[str, Any] | None = None
 
 
 class Operation(BaseModel):
@@ -225,28 +219,21 @@ class AssistTurnResponse(BaseModel):
     #: To reply in.
     session: str
     text: str
-    #: The idea, and its hash when this was drafted: pass both on to apply.
+    #: The item it is about, and its hash when this was drafted: pass both on to apply.
     ref: str
     expect: str
     #: The whole draft; null when this turn proposed nothing, and the last draft stands.
-    items: list[AssistItem] | None
-    #: What applying `items` as they are would run, to show.
+    draft: dict[str, Any] | None
+    #: What applying the draft as it is would run, to show.
     ops: list[Operation] | None
 
 
-class AssistApplyItem(AssistItem):
-    """An item to make, or to finish when an earlier Apply was refused after making it."""
-    #: The id it was made as, and that item's hash.
-    made: StrictStr | None = None
-    expect: StrictStr | None = None
-
-
 class AssistApplyRequest(BaseModel):
-    """Make the reviewed items from the idea `ref`."""
+    """Do what a reviewed draft says."""
     model_config = ConfigDict(extra="forbid")
-    ref: StrictStr
+    #: The item's hash when it was drafted.
     expect: StrictStr
-    items: list[AssistApplyItem]
+    draft: dict[str, Any]
 
 
 class AppliedOperation(BaseModel):
@@ -264,9 +251,9 @@ class ApplyRefusal(BaseModel):
 
 
 class AssistLeft(BaseModel):
-    """What a refused Apply did not finish. Send it back, with the idea's `ref`, to go on."""
+    """What a refused Apply did not finish. Send it back to go on."""
     expect: str
-    items: list[AssistApplyItem]
+    draft: dict[str, Any]
 
 
 class AssistApplyResponse(BaseModel):

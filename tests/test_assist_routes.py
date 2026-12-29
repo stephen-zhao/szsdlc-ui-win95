@@ -20,7 +20,7 @@ from test_server import call, token
 
 REFINE = "/api/p/proj/entities/IDEA-0001/assist/refine"
 REPLY = "/api/p/proj/assist/s-1/reply"
-APPLY = "/api/p/proj/assist/apply"
+APPLY = REFINE + "/apply"
 
 
 @contextmanager
@@ -43,7 +43,7 @@ def serving(project, *turns, **kwargs):
 
 
 def bodies(expect="h") -> dict[str, dict]:
-    return {REFINE: {}, REPLY: {"message": "Smaller"}, APPLY: {"ref": "IDEA-0001", "expect": expect, "items": [item()]}}
+    return {REFINE: {}, REPLY: {"message": "Smaller"}, APPLY: {"expect": expect, "draft": {"items": [item()]}}}
 
 
 def test_draft_reply_and_apply(project):
@@ -51,15 +51,15 @@ def test_draft_reply_and_apply(project):
         status, resp, draft = post(REFINE, {"note": "Keep it small"})
         assert status == 200 and resp.getheader("Content-Type").startswith("application/json")
         assert agent.asked[0]["message"] == "Keep it small"
-        assert draft["items"][0]["title"] == "Add a dark scheme" and draft["ops"][0]["op"] == "refine"
+        assert draft["draft"]["items"][0]["title"] == "Add a dark scheme" and draft["ops"][0]["op"] == "refine"
 
-        edited = {**draft["items"][0], "title": "As I edited it"}
-        status, _, again = post(REPLY, {"message": "Smaller", "items": [edited]})
+        edited = {**draft["draft"]["items"][0], "title": "As I edited it"}
+        status, _, again = post(REPLY, {"message": "Smaller", "draft": {"items": [edited]}})
         assert status == 200 and "As I edited it" in agent.asked[1]["message"]
         assert len(Project(project).rows()) == 5  # nothing is written until it is applied
 
-        # The answer's items, ref and expect go back as they came.
-        status, _, out = post(APPLY, {k: again[k] for k in ("ref", "expect", "items")})
+        # The answer's draft and expect go back as they came.
+        status, _, out = post(APPLY, {k: again[k] for k in ("expect", "draft")})
         assert status == 200 and out["refusal"] is None
         assert out["entity"]["id"] == out["made"][0] and out["entity"]["title"] == "Smaller"
         for model, answer in ((AssistTurnResponse, draft), (AssistTurnResponse, again), (AssistApplyResponse, out)):
@@ -70,7 +70,7 @@ def test_a_reply_that_only_talks_has_no_draft(project):
     with serving(project, drafted(item()), Turn("s-1", "One piece of work.")) as (post, _, _server):
         post(REFINE, {})
         status, _, out = post(REPLY, {"message": "Why one?"})
-        assert status == 200 and (out["text"], out["items"], out["ops"]) == ("One piece of work.", None, None)
+        assert status == 200 and (out["text"], out["draft"], out["ops"]) == ("One piece of work.", None, None)
         AssistTurnResponse.model_validate(out)
 
 
@@ -101,13 +101,13 @@ def test_read_only_and_no_agent_are_refused_before_anything_is_read(project, opt
 
 
 @pytest.mark.parametrize("path, body", [
-    (REFINE, {"note": 3}), (REPLY, {}), (REPLY, {"message": "x", "items": [{"title": "no type"}]}),
-    (REPLY, {"message": " "}), (APPLY, {"ref": "IDEA-0001", "items": [item()]}),
-    (APPLY, {"expect": "h", "items": [item()]}), (APPLY, {"ref": "IDEA-0001", "expect": "h"}),
-    (APPLY, {"ref": "IDEA-0001", "expect": "h", "items": [item(status="done")]}),
-    (APPLY, {"ref": "IDEA-0001", "expect": "h", "items": []}),
-    (APPLY, {"ref": "IDEA-0001", "expect": "h", "ops": [{"op": "drop", "params": {"ref": "WI-0001"}}]}),
-], ids=["note", "no-message", "bad-item", "blank", "no-expect", "no-ref", "no-items", "status", "empty", "operations"])
+    (REFINE, {"note": 3}), (REPLY, {}), (REPLY, {"message": "x", "draft": [item()]}),
+    (REPLY, {"message": " "}), (APPLY, {"draft": {"items": [item()]}}), (APPLY, {"expect": "h"}),
+    (APPLY, {"expect": "h", "draft": {}}), (APPLY, {"expect": "h", "draft": {"items": [{"title": "no type"}]}}),
+    (APPLY, {"expect": "h", "draft": {"items": [item(status="done")]}}), (APPLY, {"expect": "h", "draft": {"items": []}}),
+    (APPLY, {"expect": "h", "draft": {"items": [item()], "ops": [{"op": "drop", "params": {"ref": "WI-0001"}}]}}),
+], ids=["note", "no-message", "bad-draft", "blank", "no-expect", "no-draft", "no-items", "no-type", "status", "empty",
+        "operations"])
 def test_a_bad_body_is_400(project, path, body):
     with serving(project, drafted(item())) as (post, _, _server):
         post(REFINE, {})
@@ -130,15 +130,15 @@ def test_a_list_refused_part_way_is_not_an_error(project, monkeypatch):
     seen = Project(project).entity("IDEA-0001")["hash"]
     refuse_tag(monkeypatch, "nope")
     with serving(project) as (post, _, _server):
-        status, _, out = post(APPLY, {"ref": "IDEA-0001", "expect": seen, "items": [item(tags=["nope"])]})
+        status, _, out = post(APPLY, {"expect": seen, "draft": {"items": [item(tags=["nope"])]}})
         assert status == 200 and [r["op"] for r in out["ran"]] == ["refine", "body_set"] and len(out["made"]) == 1
         assert out["refusal"]["refusal"]["class"] == "bad_input"
         AssistApplyResponse.model_validate(out)
         # What is left goes back as it came, once corrected.
         left = out["left"]
-        left["items"][0]["tags"] = []
-        left["items"][0]["parent"] = "EPIC-0001"
-        status, _, done = post(APPLY, {"ref": "IDEA-0001", **left})
+        left["draft"]["items"][0]["tags"] = []
+        left["draft"]["items"][0]["parent"] = "EPIC-0001"
+        status, _, done = post(APPLY, left)
         assert status == 200 and done["left"] is None and done["made"] == []
         assert done["entity"]["id"] == out["made"][0] and done["entity"]["parent"] == "EPIC-0001"
 
@@ -147,9 +147,9 @@ def test_a_long_draft_fits(project):
     """Several items' text is more than one edit's, so these routes take more (and an edit still does not)."""
     long = item(body="A long line.\n" * 8000)
     with serving(project, drafted(item()), drafted(long)) as (post, _, _server):
-        draft = post(REFINE, {"items": [long]})[2]
-        again = post(REPLY, {"message": "Go on", "items": [long]})[2]
-        assert post(APPLY, {"ref": "IDEA-0001", "expect": draft["expect"], "items": again["items"]})[0] == 200
+        draft = post(REFINE, {"draft": {"items": [long]}})[2]
+        again = post(REPLY, {"message": "Go on", "draft": {"items": [long]}})[2]
+        assert post(APPLY, {"expect": draft["expect"], "draft": again["draft"]})[0] == 200
         assert post("/api/p/proj/capture", {"text": long["body"]})[0] == 413
 
 
@@ -211,12 +211,12 @@ def test_an_idea_changed_since_its_draft_is_not_applied(project):
     with serving(project, drafted(item())) as (post, _, _server):
         draft = post(REFINE, {})[2]
         szsdlc(project, "tag", "IDEA-0001", "later")
-        assert post(APPLY, {k: draft[k] for k in ("ref", "expect", "items")})[0] == 409
+        assert post(APPLY, {k: draft[k] for k in ("expect", "draft")})[0] == 409
 
 
 def test_the_api_description_names_the_routes(project):
     with serving(project) as (_post, _, server):
         paths = call(server, "GET", "/api/openapi.json")[2]["paths"]
-    for path in ("/api/p/{pid}/entities/{ref}/assist/refine", "/api/p/{pid}/assist/{session}/reply",
-                 "/api/p/{pid}/assist/apply"):
+    for path in ("/api/p/{pid}/entities/{ref}/assist/{feature}", "/api/p/{pid}/assist/{session}/reply",
+                 "/api/p/{pid}/entities/{ref}/assist/{feature}/apply"):
         assert "requestBody" in paths[path]["post"], path

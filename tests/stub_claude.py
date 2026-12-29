@@ -71,6 +71,8 @@ def turn(resumed: bool) -> None:
     tool = tools["response"]["mcp_response"]["result"]["tools"][0]
     title = "Retitled after the reply" if resumed else "Refine with an agent"
     wrong, right = {"tags": "not-a-list"}, {"title": title}
+    if "ready" in tool["inputSchema"]["properties"]:  # the gateway's own check
+        wrong, right = {"ready": "maybe"}, {"ready": True}
     if "items" in tool["inputSchema"]["properties"]:
         types = tool["inputSchema"]["properties"]["items"]["items"]["properties"]["type"]["enum"]
         item = {"type": os.environ.get("STUB_TYPE", types[0]), "title": title,
@@ -93,6 +95,9 @@ def talk(text: str, is_error: bool = False) -> None:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--version"]:
+        print("0.0.0 (stand-in)")
+        return
     resumed = any(a == "--resume" or a.startswith("--resume=") for a in sys.argv)
     try:
         while (msg := read()) is not None:
@@ -111,7 +116,8 @@ def main() -> None:
                     with open(os.environ["STUB_PID"] + ".new", "w", encoding="utf-8") as fh:
                         fh.write(str(os.getpid()))
                     os.replace(os.environ["STUB_PID"] + ".new", os.environ["STUB_PID"])
-                if os.environ.get("STUB_HANG"):
+                # The gateway's check asks for the numbers to have something to stop.
+                if os.environ.get("STUB_HANG") or str(log["user"]).startswith("Write the numbers"):
                     time.sleep(60)
                 elif order == "!fail" or os.environ.get("STUB_FAIL"):
                     talk(words if order == "!fail" else os.environ["STUB_FAIL"], is_error=True)

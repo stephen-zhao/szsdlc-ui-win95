@@ -36,31 +36,44 @@ LONGEST_LINE = 64 * 1024 * 1024
 CLOSE_GRACE = 5
 
 # Runs on the far computer: program, directory and time limit first, then claude's own arguments.
-# `kill 0` ends everything started here. It runs when claude has ended, when the connection is gone (its
-# input ends, and a turn in progress would otherwise go on), and at the limit. `exec` lets claude see that
-# its input ended, so it can end by itself first. Only claude is heard on stderr, not the shell reporting what
-# it ended. No single quotes in here.
-REMOTE = f"""
+# No single quotes in either script: they are quoted once more for each shell on the way.
+FIND = """
 trap : TERM
 unset CLAUDECODE
 PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin"; export PATH
 program=$1; directory=$2; limit=$3; shift 3
-case $program in "~/"*) program=$HOME/${{program#??}};; esac
-case $directory in "") directory=$HOME;; "~/"*) directory=$HOME/${{directory#??}};; esac
+case $program in "~/"*) program=$HOME/${program#??};; esac
+case $directory in "") directory=$HOME;; "~/"*) directory=$HOME/${directory#??};; "~") directory=$HOME;; esac
+"""
+PRESENT = f"""
 cd "$directory" || exit {NO_DIRECTORY}
 command -v "$program" >/dev/null 2>&1 || exit {NO_CLAUDE}
+"""
+# `kill 0` ends everything started here. It runs when claude has ended, when the connection is gone (its
+# input ends, and a turn in progress would otherwise go on), and at the limit. `exec` lets claude see that
+# its input ended, so it can end by itself first. Only claude is heard on stderr, not the shell reporting what
+# it ended.
+REMOTE = FIND + PRESENT + """
 exec 3>&2 2>/dev/null
-{{ {{ sleep "$limit"; kill 0; }} >/dev/null 3>&- & cat; exec >/dev/null; sleep 3; kill 0; }} |
-{{ "$program" "$@" 2>&3; status=$?; trap "" TERM; kill 0; exit $status; }}
+{ { sleep "$limit"; kill 0; } >/dev/null 3>&- & cat; exec >/dev/null; sleep 3; kill 0; } |
+{ "$program" "$@" 2>&3; status=$?; trap "" TERM; kill 0; exit $status; }
+"""
+#: Says what the far computer is, whether or not claude is on it, and then which claude.
+SYSTEM, VERSION = "agent-gateway system: ", "agent-gateway claude: "
+PROBE = FIND + f"""
+echo "{SYSTEM}$(uname -s) $(uname -m)"
+""" + PRESENT + f"""
+version=$("$program" "$@" </dev/null) || exit $?
+echo "{VERSION}$version"
 """
 # The account's own shell reads its profile first, since that is where a PATH, a proxy or a login is set.
 # (csh cannot: it takes no text of several lines in quotes.)
 LOGIN = 'exec "${SHELL:-/bin/sh}" -lc "$1"'
 
 
-def remote_command(program: str, directory: str, limit: float, arguments: Sequence[str]) -> str:
+def remote_command(program: str, directory: str, limit: float, arguments: Sequence[str], script: str = REMOTE) -> str:
     """The far command line, as one string that sh, bash, zsh and fish all read the same way."""
-    run = shlex.join(["exec", "sh", "-c", REMOTE, "sh", program, directory, str(int(limit)), *arguments])
+    run = shlex.join(["exec", "sh", "-c", script, "sh", program, directory, str(int(limit)), *arguments])
     return shlex.join(["exec", "sh", "-c", LOGIN, "sh", run])
 
 
@@ -81,6 +94,10 @@ def claude_arguments(options: Any) -> list[str]:
     if options.resume:
         arguments.append(f"--resume={options.resume}")
     return arguments
+
+
+def no_ssh() -> AssistantError:
+    return AssistantError("This computer has no ssh program.", "Install OpenSSH's client, then try again.")
 
 
 class SshTransport(Transport):
@@ -165,7 +182,7 @@ class Ssh:
     def __init__(self, name: str, host: str, claude: str = "claude", directory: str = "",
                  ssh: Sequence[str] = ("ssh",)):
         if not host or host.startswith("-") or re.search(r"\s", host):
-            raise ValueError(f"{host!r} is not a host that ssh can be given")
+            raise ValueError("host is not one that ssh can be given")
         self.name = name
         self.host = host
         self.claude = claude
@@ -184,11 +201,29 @@ class Ssh:
 
         async def why() -> AssistantError | None:
             if transport.missing:
-                return AssistantError("This computer has no ssh program.", "Install OpenSSH's client, then try again.")
+                return no_ssh()
             code, said = await transport.outcome()
             return self.explain(code, said, transport.answered)
 
         return Connection(ClaudeSDKClient(options, transport=transport), why)
+
+    def probe(self) -> tuple[str, str]:
+        remote = remote_command(self.claude, self.directory, 0, ["--version"], PROBE)
+        try:
+            ended = subprocess.run(self.command(remote), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", timeout=90, check=False,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except FileNotFoundError as err:
+            raise no_ssh() from err
+        except subprocess.TimeoutExpired as err:
+            raise AssistantError(f"{self.name} did not answer within 90 seconds.") from err
+        found = {key: line.removeprefix(key).strip() for line in ended.stdout.splitlines()
+                 for key in (SYSTEM, VERSION) if line.startswith(key)}
+        if ended.returncode or VERSION not in found:
+            raise self.explain(ended.returncode, ended.stderr, False) or AssistantError(
+                f"{self.name} answered, but not as a shell would.",
+                "The account there needs sh, bash, zsh or fish as its shell.")
+        return found[SYSTEM], found[VERSION]
 
     def explain(self, code: int | None, said: str, answered: bool) -> AssistantError | None:
         """What went wrong, from how `ssh` ended (255 is its own failure) and what it said."""
@@ -211,13 +246,12 @@ class Ssh:
         if answered:
             return AssistantError(f"The connection to {name} was lost.", "Try again.")
         for pattern, what, fix in (
-            (r"IDENTIFICATION HAS CHANGED", f"{name} has a different SSH host key than before, so it may not be the "
-             "same computer.", "Find out why it changed before you connect to it again."),
+            (r"IDENTIFICATION HAS CHANGED",
+             f"{name} has a different SSH host key than before, so it may not be the same computer.", "Find out why it changed before you connect to it again."),
             (r"Host key verification failed", f"{name}'s SSH host key is not known here.",
              f"{by_hand}, and accept its key if it is the right one."),
             (r"Permission denied|Too many authentication failures", f"{name} did not accept an SSH key.",
-             f"{by_hand}: it has to work without asking for anything. A key with a passphrase has to be in the SSH "
-             "agent."),
+             f"{by_hand}: it has to work without asking. A key with a passphrase has to be in the SSH agent."),
             (r"Could not resolve hostname", f"{name}'s host name was not found.",
              "Check its host in the agent config, and in your SSH config."),
         ):

@@ -26,10 +26,18 @@ import pytest
 
 pytest.importorskip("claude_agent_sdk")
 
-from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport  # noqa: E402
+from claude_agent_sdk._internal.transport.subprocess_cli import (
+    SubprocessCLITransport,  # noqa: E402
+)
 from claude_agent_sdk.types import ClaudeAgentOptions  # noqa: E402
 
-from agent_gateway import Assistant, AssistantError, Call, Feature, ProposalTool  # noqa: E402
+from agent_gateway import (  # noqa: E402
+    Assistant,
+    AssistantError,
+    Call,
+    Feature,
+    ProposalTool,
+)
 from agent_gateway import ssh as gateway_ssh  # noqa: E402
 from agent_gateway.assistant import CANCELLED, Recorder  # noqa: E402
 from agent_gateway.ssh import Ssh, claude_arguments, remote_command  # noqa: E402
@@ -39,7 +47,7 @@ TOOL = ProposalTool("propose_items", "Propose the items.", {
     "properties": {"title": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}})
 #: No real program has this name.
 PROGRAM = "claude-stand-in-for-tests"
-FEATURE = Feature("Don't guess: \"only\" propose. $HOME `id` \\n", [TOOL])
+FEATURE = Feature("draft", "Don't guess: \"only\" propose. $HOME `id` \\n", [TOOL])
 STAND_IN = (sys.executable, str(Path(__file__).with_name("stub_ssh.py")))
 posix = pytest.mark.skipif(os.name == "nt", reason="the far side is a POSIX computer")
 
@@ -95,7 +103,7 @@ def wait_for(what, seconds: float = 10) -> bool:
 
 # -- a turn ---------------------------------------------------------------------------
 def test_a_turn_and_a_reply_pass_through(far):
-    turn = assistant().turn(Feature(FEATURE.instructions, [TOOL], "The idea.\n" * 20_000), "Refine it")
+    turn = assistant().turn(Feature("draft", FEATURE.instructions, [TOOL], "The idea.\n" * 20_000), "Refine it")
     assert (turn.session, turn.text) == ("stub-session-1", "Proposed: Refine with an agent")
     assert turn.calls == [Call("propose_items", {"title": "Refine with an agent"})], "the invalid one was answered"
     log = seen(far)
@@ -125,7 +133,7 @@ def test_ssh_never_asks_and_forwards_nothing(far):
 
 @pytest.mark.parametrize("host", ["", "-oProxyCommand=calc", "a b", "a\nb"])
 def test_a_host_cannot_be_an_option(host):
-    with pytest.raises(ValueError, match="not a host"):
+    with pytest.raises(ValueError, match="not one that ssh"):
         Ssh("x", host)
 
 
@@ -331,7 +339,7 @@ def test_a_turn_over_a_real_connection(sshd, tmp_path):
     program = far_program(tmp_path)
     with pytest.raises(AssistantError, match="host key is not known here"):
         over(sshd, program, accept="yes").turn(FEATURE, "x")
-    turn = over(sshd, program).turn(Feature(FEATURE.instructions, [TOOL], "The idea.\n" * 20_000), "Refine it")
+    turn = over(sshd, program).turn(Feature("draft", FEATURE.instructions, [TOOL], "The idea.\n" * 20_000), "Refine it")
     assert turn.calls == [Call("propose_items", {"title": "Refine with an agent"})]
     assert f"--system-prompt={FEATURE.instructions}" in seen(tmp_path)["argv"]
 

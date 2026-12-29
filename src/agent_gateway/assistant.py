@@ -79,8 +79,13 @@ class Assistant:
 
     def options(self, instructions: str, recorder: Recorder, session: str | None = None) -> Any:
         """The SDK options for one turn: the lockdown, the proposal tools, and `resume` for a reply."""
-        from claude_agent_sdk import (ClaudeAgentOptions, PermissionResultAllow, PermissionResultDeny, SdkMcpTool,
-                                      create_sdk_mcp_server)
+        from claude_agent_sdk import (
+            ClaudeAgentOptions,
+            PermissionResultAllow,
+            PermissionResultDeny,
+            SdkMcpTool,
+            create_sdk_mcp_server,
+        )
 
         tools = [SdkMcpTool(name=t.name, description=t.description, input_schema=t.schema, handler=recorder.handler(t))
                  for t in recorder.tools]

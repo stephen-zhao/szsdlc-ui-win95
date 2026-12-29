@@ -19,7 +19,7 @@ from szsdlc_ui_win95.project import Project
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.services import (AssistService, Conflict, Forbidden, Invalid, NotFound, Stale, Turn, Unavailable,
                                       ViewerService)
-from szsdlc_ui_win95.services import assist
+from szsdlc_ui_win95.services import FEATURES, assist, refine
 from test_frontend import DEFAULT_TYPES
 
 
@@ -35,9 +35,12 @@ class Scripted:
         self.turns = list(turns)
         self.asked: list[dict] = []
 
-    def turn(self, feature, message, session=None, cancel=None) -> Turn:
-        self.asked.append({"instructions": feature.instructions, "context": feature.context, "message": message,
-                           "tool": feature.tool, "session": session})
+    def where(self, feature) -> str:
+        return "the test's computer"
+
+    def turn(self, brief, message, session=None, cancel=None) -> Turn:
+        self.asked.append({"feature": brief.feature, "instructions": brief.instructions, "context": brief.context,
+                           "message": message, "tool": brief.tool, "session": session})
         return self.turns.pop(0)
 
 
@@ -49,7 +52,7 @@ def service(project, *turns, **kwargs) -> tuple[AssistService, Scripted]:
     registry = Registry()
     registry.add(project)
     agent = Scripted(*turns)
-    return AssistService(ViewerService(registry, **kwargs), agent), agent
+    return AssistService(ViewerService(registry, **kwargs), agent, FEATURES), agent
 
 
 # -- a draft -----------------------------------------------------------------------
@@ -57,10 +60,10 @@ def test_a_draft_comes_back_as_items_and_the_operations_they_mean(project):
     svc, _ = service(project, drafted(
         item(parent="EPIC-0001", tags=["ui"], fields={"opened": "2026-01-02"}),
         item(type="requirement", title="Colours follow the scheme")))
-    out = svc.refine("proj", "IDEA-0001")
+    out = svc.start("proj", "refine", "IDEA-0001")
     assert (out["session"], out["text"], out["ref"]) == ("s-1", "Here is a draft.", "IDEA-0001")
     assert out["expect"] == Project(project).entity("IDEA-0001")["hash"]
-    assert out["items"][0] == item(parent="EPIC-0001", tags=["ui"], fields={"opened": "2026-01-02"})
+    assert out["draft"]["items"][0] == item(parent="EPIC-0001", tags=["ui"], fields={"opened": "2026-01-02"})
     assert [(o["op"], o["params"].get("ref")) for o in out["ops"]] == [
         ("refine", "IDEA-0001"), ("body_set", "$1"), ("set", "$1"), ("tag", "$1"), ("link", "$1"),
         ("refine", "IDEA-0001"), ("body_set", "$6")]
@@ -70,13 +73,13 @@ def test_a_draft_comes_back_as_items_and_the_operations_they_mean(project):
 def test_drafting_changes_nothing(project):
     before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
     svc, _ = service(project, drafted(item()))
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     assert {p: p.read_bytes() for p in project.rglob("*") if p.is_file()} == before
 
 
 def test_the_agent_is_told_what_the_project_allows(project):
     svc, agent = service(project, drafted(item()))
-    svc.refine("proj", "IDEA-0001", note="  Keep it small. ")
+    svc.start("proj", "refine", "IDEA-0001", note="  Keep it small. ")
     asked = agent.asked[0]
     assert (asked["message"], asked["session"]) == ("Keep it small.", None)
     told = asked["context"]
@@ -88,13 +91,13 @@ def test_the_agent_is_told_what_the_project_allows(project):
 def test_the_instructions_are_the_same_for_every_project(project):
     """They go on a command line, so nothing of the project's may be in them."""
     svc, agent = service(project, drafted(item()))
-    svc.refine("proj", "IDEA-0001", note="Keep it small")
-    assert agent.asked[0]["instructions"] == assist.ROLE
+    svc.start("proj", "refine", "IDEA-0001", note="Keep it small")
+    assert agent.asked[0]["instructions"] == refine.ROLE
 
 
 def test_a_reply_gives_the_project_again_only_when_it_changed(project):
     svc, agent = service(project, *[drafted(item())] * 4)
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     svc.reply("proj", "s-1", "Shorter")
     szsdlc(project, "capture", "Something else")  # nothing the agent was told
     svc.reply("proj", "s-1", "Shorter still")
@@ -110,7 +113,7 @@ def test_a_reply_gives_the_project_again_only_when_it_changed(project):
 
 def test_a_reply_that_failed_gives_the_change_again(project):
     svc, agent = service(project, drafted(item()), drafted(item()))
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     szsdlc(project, "body", "set", "IDEA-0001", "Now it is about sounds.")
     svc.viewer.refresh("proj")
     answer = agent.turn
@@ -130,25 +133,25 @@ def test_a_reply_that_failed_gives_the_change_again(project):
 def test_the_last_proposal_of_a_turn_stands(project):
     first, second = {"items": [item(title="First")]}, {"items": [item(title="Second")]}
     svc, _ = service(project, Turn("s-1", "Changed my mind.", [first, second]))
-    assert [i["title"] for i in svc.refine("proj", "IDEA-0001")["items"]] == ["Second"]
+    assert [i["title"] for i in svc.start("proj", "refine", "IDEA-0001")["draft"]["items"]] == ["Second"]
 
 
 def test_only_a_live_idea_is_drafted_from(project):
     svc, agent = service(project)
     with pytest.raises(NotFound):
-        svc.refine("proj", "IDEA-0009")
+        svc.start("proj", "refine", "IDEA-0009")
     with pytest.raises(Invalid, match="not something captured"):
-        svc.refine("proj", "WI-0001")
+        svc.start("proj", "refine", "WI-0001")
     szsdlc(project, "drop", "IDEA-0001", "--reason", "no")
     with pytest.raises(Invalid, match="is dropped"):
-        svc.refine("proj", "IDEA-0001")
+        svc.start("proj", "refine", "IDEA-0001")
     assert agent.asked == []  # no turn was spent on any of them
 
 
 def test_a_turn_with_no_answer_is_reported(project):
     svc, _ = service(project, Turn("s-1", " "))
     with pytest.raises(Unavailable):
-        svc.refine("proj", "IDEA-0001")
+        svc.start("proj", "refine", "IDEA-0001")
 
 
 # -- the schema, through the gateway's own check -------------------------------------
@@ -172,7 +175,7 @@ def test_the_schema_names_what_is_wrong_so_the_agent_can_fix_it(project, given, 
     pytest.importorskip("jsonschema")
     from agent_gateway.assistant import validation_errors
     loaded = Project(project)
-    tool = assist.proposal_tool(loaded.schema, loaded.rows())
+    tool = refine.proposal_tool(loaded.schema, loaded.rows())
     problems = validation_errors(tool.schema, {"items": [given]})
     assert not problems if says is None else len(problems) == 1 and problems[0].startswith(says), problems
 
@@ -181,30 +184,30 @@ def test_a_closed_item_is_not_offered_as_a_parent_but_a_person_may_pick_it(proje
     szsdlc(project, "new", "epic", "--title", "Finished", "--status", "closed")
     loaded = Project(project)
     kind = next(t for t in loaded.schema["types"] if t["name"] == "work_item")
-    ids = [[r["id"] for r in assist.parents_for(loaded.schema, loaded.rows(), kind, open_only=o)] for o in (True, False)]
+    ids = [[r["id"] for r in refine.parents_for(loaded.schema, loaded.rows(), kind, open_only=o)] for o in (True, False)]
     assert ids == [["EPIC-0001"], ["EPIC-0001", "EPIC-0002"]]
-    assert assist.checked(loaded.schema, loaded.rows(), [item(parent="EPIC-0002")])
+    assert refine.checked(loaded.schema, loaded.rows(), [item(parent="EPIC-0002")])
 
 
 # -- a reply -------------------------------------------------------------------------
 def test_a_reply_continues_the_session_with_the_persons_edits(project):
     svc, agent = service(project, drafted(item()), drafted(item(title="Smaller")))
-    svc.refine("proj", "IDEA-0001")
-    out = svc.reply("proj", "s-1", "Make it smaller", items=[item(title="As I edited it")])
-    assert out["items"][0]["title"] == "Smaller" and agent.asked[1]["session"] == "s-1"
+    svc.start("proj", "refine", "IDEA-0001")
+    out = svc.reply("proj", "s-1", "Make it smaller", draft={"items": [item(title="As I edited it")]})
+    assert out["draft"]["items"][0]["title"] == "Smaller" and agent.asked[1]["session"] == "s-1"
     assert agent.asked[1]["message"].startswith("Make it smaller\n") and "As I edited it" in agent.asked[1]["message"]
 
 
 def test_a_reply_that_only_talks_leaves_the_draft_alone(project):
     svc, _ = service(project, drafted(item()), Turn("s-1", "Because it is one piece of work."))
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     out = svc.reply("proj", "s-1", "Why one item?")
-    assert (out["text"], out["items"], out["ops"]) == ("Because it is one piece of work.", None, None)
+    assert (out["text"], out["draft"], out["ops"]) == ("Because it is one piece of work.", None, None)
 
 
 def test_a_session_that_moves_on_is_followed(project):
     svc, agent = service(project, drafted(item()), drafted(item(), session="s-2"), drafted(item(), session="s-2"))
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     assert svc.reply("proj", "s-1", "Again")["session"] == "s-2"
     svc.reply("proj", "s-2", "And again")
     with pytest.raises(NotFound):
@@ -213,7 +216,7 @@ def test_a_session_that_moves_on_is_followed(project):
 
 def test_a_reply_needs_a_message_and_a_draft_of_that_project(project):
     svc, _ = service(project, drafted(item()))
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     with pytest.raises(Invalid):
         svc.reply("proj", "s-1", "  ")
     for pid, session in (("proj", "s-9"), ("other", "s-1")):
@@ -223,7 +226,7 @@ def test_a_reply_needs_a_message_and_a_draft_of_that_project(project):
 
 def test_one_message_at_a_time_and_a_failed_one_frees_the_session(project, monkeypatch):
     svc, agent = service(project, drafted(item()))
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     seen = []
 
     monkeypatch.setattr(assist, "BUSY_WAIT", 0.05)
@@ -243,7 +246,7 @@ def test_one_message_at_a_time_and_a_failed_one_frees_the_session(project, monke
 
 def test_a_reply_right_after_a_stopped_one_waits_for_it_to_close(project):
     svc, agent = service(project, drafted(item()), drafted(item(title="Next")))
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     answer, stopping = agent.turn, threading.Event()
 
     def stopped(*_args):
@@ -256,14 +259,14 @@ def test_a_reply_right_after_a_stopped_one_waits_for_it_to_close(project):
     first = threading.Thread(target=lambda: pytest.raises(Unavailable, svc.reply, "proj", "s-1", "First"))
     first.start()
     assert stopping.wait(5)
-    assert svc.reply("proj", "s-1", "Second")["items"][0]["title"] == "Next"
+    assert svc.reply("proj", "s-1", "Second")["draft"]["items"][0]["title"] == "Next"
     first.join(5)
 
 
 def test_a_new_conversation_goes_on_from_the_draft_there_is(project):
     """The viewer restarted: the agent is given the person's edited items, not only their message."""
     svc, agent = service(project, drafted(item(title="Shorter"), session="s-2"))
-    out = svc.refine("proj", "IDEA-0001", note="Make it shorter", items=[item(title="As I edited it")])
+    out = svc.start("proj", "refine", "IDEA-0001", note="Make it shorter", draft={"items": [item(title="As I edited it")]})
     asked = agent.asked[0]
     assert asked["session"] is None and out["session"] == "s-2"
     assert asked["message"].startswith("Make it shorter\n") and "As I edited it" in asked["message"]
@@ -272,8 +275,8 @@ def test_a_new_conversation_goes_on_from_the_draft_there_is(project):
 def test_old_drafts_are_forgotten(project, monkeypatch):
     monkeypatch.setattr(assist, "MAX_SESSIONS", 1)
     svc, _ = service(project, drafted(item()), drafted(item(), session="s-2"))
-    svc.refine("proj", "IDEA-0001")
-    svc.refine("proj", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
+    svc.start("proj", "refine", "IDEA-0001")
     with pytest.raises(NotFound):
         svc.reply("proj", "s-1", "Hello?")
 
@@ -282,9 +285,9 @@ def test_old_drafts_are_forgotten(project, monkeypatch):
 def test_applying_makes_the_reviewed_items(project):
     svc, _ = service(project)
     seen = Project(project).entity("IDEA-0001")["hash"]
-    out = svc.apply("proj", "IDEA-0001", [
+    out = svc.apply("proj", "refine", "IDEA-0001", {"items": [
         item(title="  Edited\ntitle ", parent="EPIC-0001", tags=["ui"], fields={"opened": "2026-01-02"}),
-        item(type="requirement", title="Colours follow the scheme", body="")], expect=seen)
+        item(type="requirement", title="Colours follow the scheme", body="")]}, expect=seen)
     work, rule = out["made"]
     assert out["refusal"] is None and out["entity"]["id"] == work and len(out["ran"]) == 6
     made = Project(project).entity(work)
@@ -301,19 +304,19 @@ def test_a_refusal_part_way_keeps_what_ran_and_gives_back_the_rest(project, monk
     refuse_tag(monkeypatch, "nope")
     first, second, third = (item(title=t, body=f"The text of {t}.") for t in ("One", "Two", "Three"))
     second.update(tags=["nope"], parent="EPIC-0001")
-    out = svc.apply("proj", "IDEA-0001", [first, second, third], expect=seen)
+    out = svc.apply("proj", "refine", "IDEA-0001", {"items": [first, second, third]}, expect=seen)
     assert [r["op"] for r in out["ran"]] == ["refine", "body_set"] * 2 and len(out["made"]) == 2
     assert "nope is not allowed" in out["refusal"]["problem"] and out["refusal"]["refusal"]["class"] == "bad_input"
     # Its text was written before the step that was refused.
     assert "The text of Two." in Project(project).entity(out["made"][1])["body"]
 
-    left = out["left"]
+    left = out["left"]["draft"]
     assert [(i["title"], i["made"], i["body"]) for i in left["items"]] == [
         ("Two", out["made"][1], "The text of Two."), ("Three", None, "The text of Three.")]
 
     # Corrected and applied again: the one there is finished, not made twice.
     left["items"][0]["tags"] = ["ui"]
-    done = svc.apply("proj", "IDEA-0001", left["items"], expect=left["expect"])
+    done = svc.apply("proj", "refine", "IDEA-0001", left, expect=out["left"]["expect"])
     assert done["refusal"] is None and done["left"] is None and done["entity"]["id"] == out["made"][1]
     rows = Project(project).rows()
     assert sorted(r["title"] for r in rows if r["title"] in ("One", "Two", "Three")) == ["One", "Three", "Two"]
@@ -324,15 +327,16 @@ def test_a_refusal_part_way_keeps_what_ran_and_gives_back_the_rest(project, monk
 def test_going_on_is_refused_when_what_was_made_changed(project, monkeypatch):
     svc, _ = service(project)
     refuse_tag(monkeypatch, "nope")
-    out = svc.apply("proj", "IDEA-0001", [item(tags=["nope"])], expect=Project(project).entity("IDEA-0001")["hash"])
+    out = svc.apply("proj", "refine", "IDEA-0001", {"items": [item(tags=["nope"])]},
+                    expect=Project(project).entity("IDEA-0001")["hash"])
     szsdlc(project, "tag", out["made"][0], "later")
-    again = [{**out["left"]["items"][0], "tags": ["ui"]}]
+    again = [{**out["left"]["draft"]["items"][0], "tags": ["ui"]}]
     with pytest.raises(Stale):
-        svc.apply("proj", "IDEA-0001", again, expect=out["left"]["expect"])
+        svc.apply("proj", "refine", "IDEA-0001", {"items": again}, expect=out["left"]["expect"])
     for wrong, says in (({"made": "WI-0099"}, "no WI-0099 of its type"), ({"made": "EPIC-0001"}, "no EPIC-0001"),
                         ({"expect": None}, "needs its hash")):
         with pytest.raises(Invalid, match=says):
-            svc.apply("proj", "IDEA-0001", [{**again[0], **wrong}], expect=out["left"]["expect"])
+            svc.apply("proj", "refine", "IDEA-0001", {"items": [{**again[0], **wrong}]}, expect=out["left"]["expect"])
 
 
 def test_nothing_is_made_from_an_idea_that_changed(project):
@@ -340,7 +344,7 @@ def test_nothing_is_made_from_an_idea_that_changed(project):
     seen = Project(project).entity("IDEA-0001")["hash"]
     szsdlc(project, "tag", "IDEA-0001", "later")
     with pytest.raises(Stale):
-        svc.apply("proj", "IDEA-0001", [item()], expect=seen)
+        svc.apply("proj", "refine", "IDEA-0001", {"items": [item()]}, expect=seen)
     assert len(Project(project).rows()) == 5
 
 
@@ -350,12 +354,13 @@ def test_nothing_is_made_from_an_idea_that_changed(project):
     ([item(fields={"n": 1})], "every value is a text"), ([item(body=3)], "every value is a text"),
     ([item(), item(fields={"nope": "x"})], "Item 2: a work item has no field 'nope'"),
     ([item(fields={"opened": "2026-02-30"})], "Item 1: opened is '2026-02-30', which is not a valid date"),
+    ([item(status="done")], "Item 1 has 'status', which is not part of an item"),
     ([item(parent="REQ-0001")], "REQ-0001 cannot be the parent of a work item"),
 ])
 def test_an_invalid_draft_is_refused_before_anything_is_made(project, items, says):
     svc, _ = service(project)
     with pytest.raises(Invalid, match=re.escape(says)):
-        svc.apply("proj", "IDEA-0001", items, expect=Project(project).entity("IDEA-0001")["hash"])
+        svc.apply("proj", "refine", "IDEA-0001", {"items": items}, expect=Project(project).entity("IDEA-0001")["hash"])
     assert len(Project(project).rows()) == 5
 
 
@@ -367,8 +372,8 @@ def test_without_an_agent_or_read_only_everything_is_refused(project):
     locked, _ = service(project, read_only=True)
     for svc, title in ((unset, "Agentic actions are not configured"), (locked, "Editing is disabled")):
         assert not svc.available
-        for run in (lambda: svc.refine("proj", "IDEA-0001"), lambda: svc.reply("proj", "s", "x"),
-                    lambda: svc.apply("proj", "IDEA-0001", [item()], expect="h")):
+        for run in (lambda: svc.start("proj", "refine", "IDEA-0001"), lambda: svc.reply("proj", "s", "x"),
+                    lambda: svc.apply("proj", "refine", "IDEA-0001", {"items": [item()]}, expect="h")):
             with pytest.raises(Forbidden) as refused:
                 run()
             assert refused.value.title == title
@@ -376,7 +381,7 @@ def test_without_an_agent_or_read_only_everything_is_refused(project):
 
 def test_the_service_names_no_entity_type_and_no_agent(project):
     """Rule 1, and no agent or model named: only the composition root knows which one runs."""
-    source = Path(assist.__file__).read_text(encoding="utf-8")
+    source = "".join(Path(module.__file__).read_text(encoding="utf-8") for module in (assist, refine))
     assert not set(re.findall(r"""['"]([A-Za-z_]+)['"]""", source)) & set(DEFAULT_TYPES)
     assert not re.search(r"claude|anthropic|\bopus\b|\bsonnet\b", source, re.I)
 
@@ -404,8 +409,8 @@ def test_it_works_for_a_project_with_other_types(tmp_path):
     szsdlc(root, "capture", "caffeine matters")
     draft = {"type": "trial", "title": "No coffee", "body": "Try it.", "parent": "ST-0001", "fields": {"dose": "3"}}
     svc, _ = service(root, drafted(draft))
-    out = svc.refine("lab", "H-0001")
-    done = svc.apply("lab", "H-0001", out["items"], expect=out["expect"])
+    out = svc.start("lab", "refine", "H-0001")
+    done = svc.apply("lab", "refine", "H-0001", out["draft"], expect=out["expect"])
     assert done["refusal"] is None
     made = Project(root).entity(done["made"][0])
     assert (made["type"], made["parent"], made["fields"]["dose"]) == ("TR", "ST-0001", 3)
@@ -418,7 +423,7 @@ def test_it_works_for_a_project_with_other_types(tmp_path):
 ], ids=["date", "integer", "number", "boolean", "choice", "text"])
 def test_a_value_is_read_as_szsdlc_set_reads_it(spec, good, bad):
     spec = {"enum": None, **spec}
-    assert all(assist._fits(spec, v) for v in good) and not any(assist._fits(spec, v) for v in bad)
+    assert all(refine._fits(spec, v) for v in good) and not any(refine._fits(spec, v) for v in bad)
 
 
 def test_the_services_export_what_a_composition_root_needs():
