@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,6 +46,22 @@ class ProposalTool:
     def qualified(self) -> str:
         """The name Claude Code knows it by."""
         return f"mcp__{SERVER}__{self.name}"
+
+
+@dataclass(frozen=True)
+class Feature:
+    """What a UI command gives the agent to work with.
+
+    `instructions` are the command's own and fixed: they go on the program's
+    command line, which others on that computer can read and which Windows
+    keeps short. So whatever comes from a project or a person belongs in
+    `context`, which is sent ahead of the message over the connection. The
+    session remembers it, so a reply gives it again only when it changed.
+    """
+
+    instructions: str
+    tools: Sequence[ProposalTool]
+    context: str = ""
 
 
 @dataclass(frozen=True)
@@ -141,16 +157,16 @@ class Assistant:
             resume=session,
         )
 
-    async def aturn(self, instructions: str, message: str, tools: Sequence[ProposalTool],
-                    session: str | None = None, cancel: threading.Event | None = None) -> Turn:
+    async def aturn(self, feature: Feature, message: str, session: str | None = None,
+                    cancel: threading.Event | None = None) -> Turn:
         """One turn: send `message`, and gather the text and the valid proposals until the result.
 
         Setting `cancel` stops it: the agent is interrupted, its program ended, and the turn is an error.
         """
         from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage, TextBlock
 
-        recorder = Recorder(tools)
-        options = self.options(instructions, recorder, session)
+        recorder = Recorder(feature.tools)
+        options = self.options(feature.instructions, recorder, session)
         client = (self._client_factory or ClaudeSDKClient)(options)
         texts: list[str] = []
         result: Any = None
@@ -160,7 +176,7 @@ class Assistant:
                 if cancel is not None:
                     watch = asyncio.create_task(_stop_when(cancel, client, limit))
                 await client.connect()
-                await client.query(message)
+                await client.query(_blocks(feature.context, message) if feature.context else message)
                 async for msg in client.receive_response():
                     if isinstance(msg, AssistantMessage):
                         texts += [b.text for b in msg.content if isinstance(b, TextBlock)]
@@ -193,10 +209,16 @@ class Assistant:
         return Turn(session=result.session_id, text="\n\n".join(t for t in texts if t.strip()),
                     calls=recorder.calls, is_error=bool(result.is_error))
 
-    def turn(self, instructions: str, message: str, tools: Sequence[ProposalTool],
-             session: str | None = None, cancel: threading.Event | None = None) -> Turn:
+    def turn(self, feature: Feature, message: str, session: str | None = None,
+             cancel: threading.Event | None = None) -> Turn:
         """`aturn`, for synchronous callers (a service running in a worker thread)."""
-        return asyncio.run(self.aturn(instructions, message, tools, session, cancel))
+        return asyncio.run(self.aturn(feature, message, session, cancel))
+
+
+async def _blocks(*texts: str) -> AsyncIterator[dict[str, Any]]:
+    """One message of several texts, kept apart so that what the person wrote stands on its own."""
+    yield {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": t} for t in texts]},
+           "parent_tool_use_id": None}
 
 
 async def _stop_when(cancel: threading.Event, client: Any, limit: asyncio.Timeout) -> None:

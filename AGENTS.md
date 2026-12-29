@@ -67,6 +67,9 @@ and capture rather than discuss and forget.
    - **What it may propose comes from the schema descriptor** (rule 1), as the
      JSON Schema of its proposal tool, so a wrong type, field or parent is
      answered back to it within its turn.
+   - **Nothing of a project's goes on a command line,** where others on that
+     computer can read it. A feature's instructions are fixed; what it works
+     from is its `context`, sent with the message.
    - **Everything else works without it.** It is off unless `--agent` is given
      and needs the `agent` extra; ✦ is hidden when `/api/meta` says `agentic`
      is false.

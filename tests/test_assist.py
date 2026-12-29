@@ -35,8 +35,9 @@ class Scripted:
         self.turns = list(turns)
         self.asked: list[dict] = []
 
-    def turn(self, instructions, message, tool, session=None, cancel=None) -> Turn:
-        self.asked.append({"instructions": instructions, "message": message, "tool": tool, "session": session})
+    def turn(self, feature, message, session=None, cancel=None) -> Turn:
+        self.asked.append({"instructions": feature.instructions, "context": feature.context, "message": message,
+                           "tool": feature.tool, "session": session})
         return self.turns.pop(0)
 
 
@@ -78,10 +79,52 @@ def test_the_agent_is_told_what_the_project_allows(project):
     svc.refine("proj", "IDEA-0001", note="  Keep it small. ")
     asked = agent.asked[0]
     assert (asked["message"], asked["session"]) == ("Keep it small.", None)
-    told = asked["instructions"]
+    told = asked["context"]
     for expected in ("maybe a dark scheme", "EPIC-0001", "Ship the viewer", '"ui"', "implements", "The question this"):
         assert expected in told, expected
     assert "assignee" not in told and "forced_reason" not in told  # szsdlc writes those
+
+
+def test_the_instructions_are_the_same_for_every_project(project):
+    """They go on a command line, so nothing of the project's may be in them."""
+    svc, agent = service(project, drafted(item()))
+    svc.refine("proj", "IDEA-0001", note="Keep it small")
+    assert agent.asked[0]["instructions"] == assist.ROLE
+
+
+def test_a_reply_gives_the_project_again_only_when_it_changed(project):
+    svc, agent = service(project, *[drafted(item())] * 4)
+    svc.refine("proj", "IDEA-0001")
+    svc.reply("proj", "s-1", "Shorter")
+    szsdlc(project, "capture", "Something else")  # nothing the agent was told
+    svc.reply("proj", "s-1", "Shorter still")
+    assert [bool(a["context"]) for a in agent.asked] == [True, False, False]
+
+    # The idea says something else now. The draft that comes back may be applied to it, so the agent must know.
+    szsdlc(project, "body", "set", "IDEA-0001", "Now it is about sounds.")
+    svc.viewer.refresh("proj")
+    out = svc.reply("proj", "s-1", "Again")
+    assert "Now it is about sounds." in agent.asked[3]["context"]
+    assert out["expect"] == Project(project).entity("IDEA-0001")["hash"]
+
+
+def test_a_reply_that_failed_gives_the_change_again(project):
+    svc, agent = service(project, drafted(item()), drafted(item()))
+    svc.refine("proj", "IDEA-0001")
+    szsdlc(project, "body", "set", "IDEA-0001", "Now it is about sounds.")
+    svc.viewer.refresh("proj")
+    answer = agent.turn
+
+    def fails(feature, *_args):
+        assert "sounds" in feature.context
+        raise Unavailable("The agent did not answer", "It broke.")
+
+    agent.turn = fails
+    with pytest.raises(Unavailable):
+        svc.reply("proj", "s-1", "Again")
+    agent.turn = answer
+    svc.reply("proj", "s-1", "Again")
+    assert "sounds" in agent.asked[1]["context"]
 
 
 def test_the_last_proposal_of_a_turn_stands(project):
@@ -185,7 +228,7 @@ def test_one_message_at_a_time_and_a_failed_one_frees_the_session(project, monke
 
     monkeypatch.setattr(assist, "BUSY_WAIT", 0.05)
 
-    def turn(instructions, message, tool, session=None, cancel=None):
+    def turn(feature, message, session=None, cancel=None):
         with pytest.raises(Conflict) as refused:
             svc.reply("proj", "s-1", "Meanwhile")
         seen.append(refused.value.title)

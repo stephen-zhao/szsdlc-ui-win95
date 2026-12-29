@@ -14,6 +14,8 @@ the schema allows). $STUB_FAIL makes it fail as Claude Code does when it is not
 signed in; $STUB_HANG makes it never answer. $STUB_PID names a file for its
 process id, written once it has the message. The log is optional.
 
+The log keeps the message's last text as `user`, and any before it as `context`.
+
 A message can also say how its own turn goes, for a test that drives the page:
 `!fail WHY` fails, `!talk TEXT` answers without proposing, `!slow` takes a while,
 and `!slowfail WHY` takes one to fail.
@@ -101,7 +103,9 @@ def main() -> None:
                 if sub not in ("initialize", "interrupt"):
                     log.setdefault("other_requests", []).append(sub)
             elif msg.get("type") == "user":
-                log["user"] = msg["message"]["content"]
+                content = msg["message"]["content"]
+                texts = [content] if isinstance(content, str) else [b["text"] for b in content]
+                log["context"], log["user"] = texts[:-1], texts[-1]
                 order, _, words = str(log["user"]).split("\n")[0].partition(" ")
                 if os.environ.get("STUB_PID"):
                     with open(os.environ["STUB_PID"] + ".new", "w", encoding="utf-8") as fh:

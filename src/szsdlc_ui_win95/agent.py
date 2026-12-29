@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from .services import Assistant, ProposalTool, Turn, Unavailable
+from .services import Assistant, Feature, Turn, Unavailable
 
 EXTRA = "zhaostephen-szsdlc-ui-win95[agent]"
 
@@ -27,13 +27,14 @@ class GatewayAssistant:
     def __init__(self, gateway: Any):
         self.gateway = gateway
 
-    def turn(self, instructions: str, message: str, tool: ProposalTool, session: str | None = None,
+    def turn(self, feature: Feature, message: str, session: str | None = None,
              cancel: threading.Event | None = None) -> Turn:
         import agent_gateway
 
-        proposal = agent_gateway.ProposalTool(tool.name, tool.description, tool.schema)
+        tool = agent_gateway.ProposalTool(feature.tool.name, feature.tool.description, feature.tool.schema)
+        asked = agent_gateway.Feature(feature.instructions, [tool], feature.context)
         try:
-            got = self.gateway.turn(instructions, message, [proposal], session, cancel)
+            got = self.gateway.turn(asked, message, session, cancel)
         except agent_gateway.AssistantError as err:
             raise _unavailable(str(err)) from err
         proposals = [call.input for call in got.calls]

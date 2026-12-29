@@ -14,7 +14,7 @@ import pytest
 from szsdlc_ui_win95 import cli
 from szsdlc_ui_win95.agent import AgentError, GatewayAssistant, connect
 from szsdlc_ui_win95.project import Project
-from szsdlc_ui_win95.services import ProposalTool, Turn, Unavailable
+from szsdlc_ui_win95.services import Feature, ProposalTool, Turn, Unavailable
 from szsdlc_ui_win95.web.wire_model import MetaResponse
 from test_assist import Scripted
 from test_assist_routes import APPLY, REFINE, serving
@@ -24,7 +24,7 @@ pytest.importorskip("claude_agent_sdk")
 
 import agent_gateway  # noqa: E402
 
-TOOL = ProposalTool("propose_items", "Propose.", {"type": "object"})
+FEATURE = Feature("Only propose.", ProposalTool("propose_items", "Propose.", {"type": "object"}))
 
 
 # -- a draft, all the way ----------------------------------------------------------
@@ -37,13 +37,19 @@ def test_a_draft_a_reply_and_apply_through_the_agent_sdk(project, claude, monkey
         assert [(i["type"], i["title"]) for i in draft["items"]] == [("work_item", "Refine with an agent")]
         seen = json.loads(log.read_text(encoding="utf-8"))
         assert seen["user"] == "Keep it small"
+        assert "maybe a dark scheme" in seen["context"][0].lower() and "Ship the viewer" in seen["context"][0]
+        # Others on the computer can read a command line, so nothing of the project's or the person's is on it.
+        argv = " ".join(seen["argv"])
+        for private in ("dark scheme", "Ship the viewer", "EPIC-0001", "IDEA-0001", "work_item", "Keep it small"):
+            assert private not in argv, private
         first = next(a["response"]["mcp_response"]["result"] for a in seen["answers"]
                      if a["response"].get("mcp_response", {}).get("id") == 3)
         assert first["isError"] and "'no such type' is not one of" in first["content"][0]["text"]
 
         status, _, again = post(f"/api/p/proj/assist/{draft['session']}/reply", {"message": "Another title"})
         assert status == 200 and again["items"][0]["title"] == "Retitled after the reply"
-        assert "--resume" in " ".join(json.loads(log.read_text(encoding="utf-8"))["argv"])
+        seen = json.loads(log.read_text(encoding="utf-8"))
+        assert "--resume" in " ".join(seen["argv"]) and seen["context"] == []
 
         status, _, out = post(APPLY, {k: again[k] for k in ("ref", "expect", "items")})
         assert status == 200 and out["refusal"] is None
@@ -81,7 +87,7 @@ class Gateway:
 def test_a_turn_cut_short_after_it_proposed_is_still_a_draft():
     call_ = agent_gateway.Call("propose_items", {"items": []})
     cut = agent_gateway.Turn("s", "", [call_], is_error=True)
-    assert GatewayAssistant(Gateway(cut)).turn("i", "m", TOOL) == Turn("s", "", [{"items": []}])
+    assert GatewayAssistant(Gateway(cut)).turn(FEATURE, "m") == Turn("s", "", [{"items": []}])
 
 
 @pytest.mark.parametrize("answer, says", [
@@ -90,7 +96,7 @@ def test_a_turn_cut_short_after_it_proposed_is_still_a_draft():
 ], ids=["raised", "silent"])
 def test_what_went_wrong_is_passed_on(answer, says):
     with pytest.raises(Unavailable, match=says):
-        GatewayAssistant(Gateway(answer)).turn("i", "m", TOOL)
+        GatewayAssistant(Gateway(answer)).turn(FEATURE, "m")
 
 
 # -- the option ----------------------------------------------------------------------

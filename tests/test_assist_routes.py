@@ -157,7 +157,7 @@ def test_the_agent_is_stopped_when_the_page_stops_waiting(project):
     started, stopped = threading.Event(), threading.Event()
 
     class Slow:
-        def turn(self, instructions, message, tool, session=None, cancel=None):
+        def turn(self, feature, message, session=None, cancel=None):
             started.set()
             if cancel.wait(10):
                 stopped.set()
