@@ -6,6 +6,7 @@ The Agent SDK is the real one; the `claude` it starts is a stand-in, so no key a
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -65,6 +66,7 @@ def test_an_agent_without_credentials_is_a_502_that_says_so(project, claude, mon
     assert "logged in" in out["fix"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the program is a shell script")
 def test_a_program_that_is_not_an_agent_is_a_502(project, tmp_path):
     exe = tmp_path / "claude"
     exe.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
@@ -108,13 +110,14 @@ def test_the_option_may_name_the_program_or_not():
     assert parse("proj").agent is None and parse("proj", "--agent").agent == ""
     assert parse("proj", "--agent", "/opt/claude").agent == "/opt/claude"
     assert (parse("--agent", "--", "proj").agent, parse("--agent", "--", "proj").projects) == ("", ["proj"])
-    assert connect().gateway.cli_path is None  # the SDK's own
+    assert connect().gateway.runner.cli_path is None  # the SDK's own
 
 
 def test_a_named_program_is_found_before_anything_is_served(claude, project, monkeypatch, capsys):
     exe, _ = claude
     monkeypatch.setenv("PATH", str(exe.parent))
-    assert connect("claude").gateway.cli_path == str(exe)  # by name, on the PATH
+    found = connect("claude").gateway.runner.cli_path  # by name, on the PATH
+    assert os.path.normcase(found) == os.path.normcase(exe)
     monkeypatch.setattr(cli, "open_projects", lambda args: pytest.fail("projects were opened first"))
     assert cli.main(["--agent", str(project)]) == 2  # `--agent PROJECT`, an easy slip
     said = capsys.readouterr().err

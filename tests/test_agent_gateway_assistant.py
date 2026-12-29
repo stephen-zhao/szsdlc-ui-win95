@@ -9,8 +9,9 @@ import pytest
 claude_agent_sdk = pytest.importorskip("claude_agent_sdk")
 from claude_agent_sdk import AssistantMessage, PermissionResultAllow, PermissionResultDeny, ResultMessage, TextBlock  # noqa: E402
 
-from agent_gateway import Assistant, AssistantError, Call, Feature, ProposalTool  # noqa: E402
+from agent_gateway import Assistant, AssistantError, Call, Feature, Local, ProposalTool  # noqa: E402
 from agent_gateway.assistant import RECORDED, Recorder, validation_errors  # noqa: E402
+from agent_gateway.runners import Connection  # noqa: E402
 
 SCHEMA = {"type": "object", "required": ["title"], "additionalProperties": False,
           "properties": {"title": {"type": "string", "minLength": 1}, "tags": {"type": "array", "items": {"type": "string"}}}}
@@ -18,7 +19,7 @@ TOOL = ProposalTool("propose_items", "Propose the items.", SCHEMA)
 
 
 def options(session=None):
-    return Assistant(cli_path="/opt/claude", max_turns=3).options("Be brief.", Recorder([TOOL]), session)
+    return Assistant(Local("/opt/claude"), max_turns=3).options("Be brief.", Recorder([TOOL]), session)
 
 
 def test_the_session_is_locked_down():
@@ -30,7 +31,9 @@ def test_the_session_is_locked_down():
     assert o.allowed_tools == []               # can_use_tool is the one gate
     assert set(o.mcp_servers) == {"propose"}
     assert o.system_prompt == "Be brief."
-    assert (o.cli_path, o.max_turns, o.resume) == ("/opt/claude", 3, None)
+    assert (o.max_turns, o.resume) == (3, None)
+    near = Local("/opt/claude", "/work").connect(o, 1).client.options
+    assert (near.cli_path, near.cwd, near.tools, near.setting_sources) == ("/opt/claude", "/work", [], [])
 
 
 def test_a_reply_resumes_its_session():
@@ -62,8 +65,8 @@ def test_validation_errors_is_empty_for_a_valid_value():
     assert validation_errors(SCHEMA, {"title": "x"}) == []
 
 
-class FakeClient:
-    """Plays a turn: records what it was sent, and yields the given messages."""
+class Fake:
+    """A runner whose client plays a turn: records what it was sent, and yields the given messages."""
 
     def __init__(self, messages, fail=None):
         self.messages, self.fail = messages, fail
@@ -71,23 +74,30 @@ class FakeClient:
         self.options = None
         self.closed = False
 
-    def __call__(self, options):
+    login_fix = ""
+
+    def connect(self, options, timeout):
         self.options = options
-        return self
+        return Connection(_Client(self))
+
+
+class _Client:
+    def __init__(self, fake):
+        self.fake = fake
 
     async def connect(self):
-        if self.fail:
-            raise self.fail
+        if self.fake.fail:
+            raise self.fake.fail
 
     async def query(self, text):
-        self.sent.append(text)
+        self.fake.sent.append(text)
 
     async def receive_response(self):
-        for m in self.messages:
+        for m in self.fake.messages:
             yield m
 
     async def disconnect(self):
-        self.closed = True
+        self.fake.closed = True
 
 
 def result(session="sess-9", is_error=False):
@@ -96,20 +106,20 @@ def result(session="sess-9", is_error=False):
 
 
 def test_a_turn_gathers_text_and_the_session():
-    fake = FakeClient([AssistantMessage(content=[TextBlock("Here is a draft.")], model="m"),
+    fake = Fake([AssistantMessage(content=[TextBlock("Here is a draft.")], model="m"),
                        AssistantMessage(content=[TextBlock("  ")], model="m"), result()])
-    turn = Assistant(client_factory=fake).turn(Feature("Be brief.", [TOOL]), "Refine IDEA-1")
+    turn = Assistant(fake).turn(Feature("Be brief.", [TOOL]), "Refine IDEA-1")
     assert (turn.session, turn.text, turn.calls, turn.is_error) == ("sess-9", "Here is a draft.", [], False)
     assert fake.sent == ["Refine IDEA-1"] and fake.closed
 
 
 def test_a_turn_that_cannot_start_is_an_assistant_error():
-    fake = FakeClient([], fail=RuntimeError("Claude Code not found"))
+    fake = Fake([], fail=RuntimeError("Claude Code not found"))
     with pytest.raises(AssistantError, match="Claude Code not found"):
-        Assistant(client_factory=fake).turn(Feature("x", [TOOL]), "y")
+        Assistant(fake).turn(Feature("x", [TOOL]), "y")
     assert fake.closed
 
 
 def test_a_turn_with_no_result_is_an_assistant_error():
     with pytest.raises(AssistantError, match="without a result"):
-        Assistant(client_factory=FakeClient([])).turn(Feature("x", [TOOL]), "y")
+        Assistant(Fake([])).turn(Feature("x", [TOOL]), "y")

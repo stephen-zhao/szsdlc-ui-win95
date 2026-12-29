@@ -36,16 +36,16 @@ class GatewayAssistant:
         try:
             got = self.gateway.turn(asked, message, session, cancel)
         except agent_gateway.AssistantError as err:
-            raise _unavailable(str(err)) from err
+            raise _unavailable(str(err), err.fix) from err
         proposals = [call.input for call in got.calls]
         if got.is_error and not proposals:  # a turn cut short after it proposed is still a draft
-            raise _unavailable(got.text)
+            raise _unavailable(got.text, got.fix)
         return Turn(got.session, got.text, proposals)
 
 
-def _unavailable(why: str) -> Unavailable:
+def _unavailable(why: str, fix: str = "") -> Unavailable:
     return Unavailable("The agent did not answer", why.strip() or "Its turn failed without a reason.",
-                       fix="Check that the agent runs and is logged in on the viewer's computer, then try again.")
+                       fix=fix or "Check that the agent runs and is logged in on the viewer's computer, then try again.")
 
 
 def connect(claude: str = "") -> Assistant:
@@ -70,4 +70,4 @@ def connect(claude: str = "") -> Assistant:
             raise AgentError(f"--agent {claude}: not a program that can be run. To serve a project and use the "
                              "default agent, name the project first, or write -- between them.")
         path = str(Path(found).absolute())
-    return GatewayAssistant(agent_gateway.Assistant(cli_path=path))
+    return GatewayAssistant(agent_gateway.Assistant(agent_gateway.Local(path)))

@@ -14,6 +14,8 @@ runners, the HTTP binding).
 
 from __future__ import annotations
 
-from .assistant import Assistant, AssistantError, Call, Feature, ProposalTool, Turn
+from .assistant import Assistant
+from .contract import AssistantError, Call, Feature, ProposalTool, Turn
+from .runners import Local
 
-__all__ = ["Assistant", "AssistantError", "Call", "Feature", "ProposalTool", "Turn"]
+__all__ = ["Assistant", "AssistantError", "Call", "Feature", "Local", "ProposalTool", "Turn"]

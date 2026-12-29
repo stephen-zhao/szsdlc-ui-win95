@@ -1,4 +1,4 @@
-"""One turn of an agent that may only propose: Claude Code, on this machine, through the Agent SDK.
+"""One turn of an agent that may only propose: Claude Code, through the Agent SDK.
 
 The session is locked down, whatever the user has installed:
 
@@ -19,71 +19,23 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import threading
 from collections.abc import AsyncIterator, Callable, Sequence
-from dataclasses import dataclass, field
 from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-SERVER = "propose"
+from .contract import SERVER, AssistantError, Call, Feature, ProposalTool, Turn
+from .runners import Local, Runner
+
 RECORDED = "Recorded. A person will review this proposal before anything changes."
 #: Seconds between looks at whether a turn was cancelled, and how long the agent gets to stop by itself.
 CANCEL_POLL = 0.1
 CANCEL_GRACE = 2
 CANCELLED = "The turn was cancelled."
-
-
-@dataclass(frozen=True)
-class ProposalTool:
-    """A tool the agent calls to propose something: a name, what it is for, and its input's JSON Schema."""
-
-    name: str
-    description: str
-    schema: dict[str, Any]
-
-    @property
-    def qualified(self) -> str:
-        """The name Claude Code knows it by."""
-        return f"mcp__{SERVER}__{self.name}"
-
-
-@dataclass(frozen=True)
-class Feature:
-    """What a UI command gives the agent to work with.
-
-    `instructions` are the command's own and fixed: they go on the program's
-    command line, which others on that computer can read and which Windows
-    keeps short. So whatever comes from a project or a person belongs in
-    `context`, which is sent ahead of the message over the connection. The
-    session remembers it, so a reply gives it again only when it changed.
-    """
-
-    instructions: str
-    tools: Sequence[ProposalTool]
-    context: str = ""
-
-
-@dataclass(frozen=True)
-class Call:
-    """One valid call of a proposal tool."""
-
-    tool: str
-    input: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class Turn:
-    """What one turn produced: the session to reply in, the agent's text, and its valid proposals."""
-
-    session: str
-    text: str
-    calls: list[Call] = field(default_factory=list)
-    is_error: bool = False
-
-
-class AssistantError(Exception):
-    """The turn could not run: Claude Code is missing, not signed in, or failed."""
+#: How Claude Code says that it has no login it can use.
+NOT_LOGGED_IN = re.compile(r"not logged in|/login|invalid api key|oauth token|authentication", re.IGNORECASE)
 
 
 def validation_errors(schema: dict[str, Any], value: Any) -> list[str]:
@@ -114,19 +66,16 @@ class Recorder:
 class Assistant:
     """Runs turns of a locked-down Claude Code session.
 
-    `cli_path` names the `claude` binary (default: the one the SDK finds).
-    A turn that takes longer than `timeout` seconds is stopped, and is an error.
-    `client_factory` builds the SDK client from options; tests replace it.
+    `runner` is where: Claude Code on this computer by default. A turn that
+    takes longer than `timeout` seconds is stopped, and is an error.
     """
 
-    def __init__(self, *, cli_path: str | None = None, model: str | None = None, max_turns: int = 6,
-                 cwd: str | None = None, timeout: float = 300, client_factory: Callable[[Any], Any] | None = None):
-        self.cli_path = cli_path
+    def __init__(self, runner: Runner | None = None, *, model: str | None = None, max_turns: int = 6,
+                 timeout: float = 300):
+        self.runner = runner or Local()
         self.model = model
         self.max_turns = max_turns
-        self.cwd = cwd
         self.timeout = timeout
-        self._client_factory = client_factory
 
     def options(self, instructions: str, recorder: Recorder, session: str | None = None) -> Any:
         """The SDK options for one turn: the lockdown, the proposal tools, and `resume` for a reply."""
@@ -152,8 +101,6 @@ class Assistant:
             plugins=[],
             max_turns=self.max_turns,
             model=self.model,
-            cli_path=self.cli_path,
-            cwd=self.cwd,
             resume=session,
         )
 
@@ -163,11 +110,12 @@ class Assistant:
 
         Setting `cancel` stops it: the agent is interrupted, its program ended, and the turn is an error.
         """
-        from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, ResultMessage, TextBlock
+        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
         recorder = Recorder(feature.tools)
         options = self.options(feature.instructions, recorder, session)
-        client = (self._client_factory or ClaudeSDKClient)(options)
+        connection = self.runner.connect(options, self.timeout)
+        client = connection.client
         texts: list[str] = []
         result: Any = None
         watch: asyncio.Task | None = None
@@ -191,6 +139,11 @@ class Assistant:
                 raise AssistantError(f"The turn was stopped after {self.timeout:g} seconds.") from exc
             raise AssistantError(f"{type(exc).__name__}: {exc}") from exc
         except Exception as exc:  # the SDK's own errors: CLI not found, process failed, bad JSON
+            if cancel is not None and cancel.is_set():
+                raise AssistantError(CANCELLED) from exc
+            known = await connection.why()
+            if known is not None:
+                raise known from exc
             raise AssistantError(f"{type(exc).__name__}: {exc}") from exc
         finally:
             if watch is not None:
@@ -206,8 +159,9 @@ class Assistant:
         if result.is_error and not any(t.strip() for t in texts):
             # Nothing was said, so what went wrong is all there is to say.
             texts = [*(result.errors or []), result.result or ""]
-        return Turn(session=result.session_id, text="\n\n".join(t for t in texts if t.strip()),
-                    calls=recorder.calls, is_error=bool(result.is_error))
+        text = "\n\n".join(t for t in texts if t.strip())
+        fix = self.runner.login_fix if result.is_error and NOT_LOGGED_IN.search(text) else ""
+        return Turn(session=result.session_id, text=text, calls=recorder.calls, is_error=bool(result.is_error), fix=fix)
 
     def turn(self, feature: Feature, message: str, session: str | None = None,
              cancel: threading.Event | None = None) -> Turn:
