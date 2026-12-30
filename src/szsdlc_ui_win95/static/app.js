@@ -702,20 +702,27 @@
   // Text typed into an open editor and not saved yet is unsaved work, as an
   // unsent change is. Each editor registers here when it opens; the tray, Shut
   // down, the leave-page prompt and the switcher all read this one list.
-  // `el` is what holds the text: a draft counts while it is on the page.
+  // `el` is what holds the text: a draft counts while it is on the page. Text
+  // typed in an item page counts for as long as its window keeps it (keepTyped).
   const DRAFTS = new Set();
-  function trackDraft({ el, name, dirty, inline = false }) { DRAFTS.add({ pid: S.pid, el, name, dirty, inline }); }
+  function trackDraft({ el, name, dirty }) { DRAFTS.add({ pid: S.pid, el, name, dirty }); }
   function draftsIn(pid = null) {
     for (const d of DRAFTS) if (!d.el.isConnected) DRAFTS.delete(d);
-    return [...DRAFTS].filter((d) => (pid === null || d.pid === pid) && d.dirty());
+    return [...[...DRAFTS].filter((d) => d.dirty()), ...WM.list.flatMap((w) => [...(w.typed?.values() || [])])]
+      .filter((d) => pid === null || d.pid === pid);
   }
   const countDrafts = (n) => `${n} draft${n === 1 ? '' : 's'}`;
   const projectName = (pid) => PROJECTS.find((p) => p.id === pid)?.name || pid;
   async function showDraft(d) {
     if (S.pid !== d.pid) await switchProject(d.pid);
-    const w = winOf(d.el);
+    const w = d.win || winOf(d.el);
     if (!w) return;
-    w.restore(); w.focus(); d.el.focus();
+    w.restore(); w.focus();
+    if (d.el.isConnected) return d.el.focus();
+    // Typed on an item, or a tab of it, that the window has since left.
+    d.wanted = true;
+    if (d.tab) w.tabFor.set(normId(d.ref), d.tab);
+    w.navigate('item:' + d.ref);
   }
   // Repaints what counts drafts, only when the count changed: called on every keystroke.
   let draftsShown = '';
@@ -727,6 +734,76 @@
     updateTray(); paintSwitcher();
   }
   document.addEventListener('input', () => draftsChanged());
+
+  // ---------------------------------------------- text typed in an item page
+  // An item page is drawn again whenever its project changes. What is typed in
+  // one belongs to its window (`w.typed`), not to the page, and an editor drawn
+  // again takes it back. An editor on an item page calls keepTyped, and opens
+  // itself when typedAt has something for it.
+  const typedIn = (input) => (input.type === 'checkbox' ? input.checked : input.value);
+  const putIn = (input, value) => { if (input.type === 'checkbox') input.checked = value; else input.value = value; };
+  const trimmed = (value) => (typeof value === 'string' ? value.trim() : value);
+  const typedKey = (ref, editor) => `${normId(ref)} ${editor}`;
+  const typedAt = (host, ref, editor) => host.typed.get(typedKey(ref, editor));
+  // `input` holds the value it edits. `tab` is the page's tab it is on, if any,
+  // and `about` whatever the editor wants back with the text.
+  function keepTyped(host, input, { ref, editor, name, tab, about }) {
+    const key = typedKey(ref, editor);
+    const now = trimmed(typedIn(input));
+    const held = host.typed.get(key);
+    if (held) { putIn(input, held.text); held.el = input; }
+    input.addEventListener('input', () => {
+      const text = typedIn(input);
+      if (trimmed(text) === now) { host.typed.delete(key); return; }
+      if (!host.typed.has(key)) host.typed.set(key, { key, ref, editor, name, tab, about, was: now, pid: host.pid, win: host });
+      Object.assign(host.typed.get(key), { text, el: input });
+    });
+    return {
+      now,
+      same: !!held && trimmed(held.text) === now,
+      changed: !!held && held.was !== now,
+      forget() { host.typed.delete(key); },
+      // szsdlc took `value`. Anything typed since then is still not saved.
+      saved(value) {
+        const left = host.typed.get(key);
+        if (left && trimmed(left.text) === value) host.typed.delete(key);
+        else if (left) left.was = value;
+      },
+    };
+  }
+  // The focus, and the caret, before a page is drawn again; the function
+  // returned gives them to the editor that took the text over.
+  function holdFocus(host, ref) {
+    const el = document.activeElement;
+    const held = [...host.typed.values()].find((e) => e.el === el);
+    const caret = held && el.selectionStart != null ? [el.selectionStart, el.selectionEnd, el.selectionDirection] : null;
+    return () => {
+      const to = held || [...host.typed.values()].find((e) => e.wanted && normId(e.ref) === normId(ref));
+      if (!to || host.typed.get(to.key) !== to || !to.el.isConnected) return;
+      delete to.wanted;
+      to.el.focus();
+      if (caret && to.el.setSelectionRange) to.el.setSelectionRange(...caret);
+    };
+  }
+  // Text whose editor is gone: the field, or the whole item. Shown, never dropped.
+  function typedLeft(host, ref, hasPlace = () => false) {
+    const left = [...host.typed.values()].filter((e) => normId(e.ref) === normId(ref) && !hasPlace(e));
+    if (!left.length) return '';
+    const box = h('section', { class: 'left typed-left', role: 'status', 'aria-label': 'Typed and not saved' },
+      h('b', null, 'Typed here and not saved. Its field is gone:'),
+      h('ul', { class: 'left-list' }, left.map((e) => {
+        const copy = h('button', { class: 'btn small', type: 'button', onclick: () => copyText(String(e.text), copy) }, 'Copy');
+        const li = h('li', null, h('span', { class: 'grow' }, `${e.name}: `, h('b', null, String(e.text))), copy,
+          h('button', { class: 'btn small', type: 'button', onclick: () => {
+            host.typed.delete(e.key);
+            if (li.parentNode.children.length > 1) li.remove(); else box.remove();
+            draftsChanged();
+          } }, 'Discard'));
+        e.el = copy;
+        return li;
+      })));
+    return box;
+  }
 
   // ----------------------------------------------------------------- edits
   // Every change is one szsdlc operation, called by the viewer's server; the
@@ -750,10 +827,12 @@
     }
     applyRefresh(pid, ctx, message);
   }
-  async function edit(op, ref, body) {
+  // `saved` runs once szsdlc has taken the edit, before anything is drawn again.
+  async function edit(op, ref, body, { saved } = {}) {
     const pid = S.pid;
     let out;
     try { out = await hub.edit(pid, ref, op, body); } catch (err) { refusalBox(err, pid, ref); return null; }
+    saved?.();
     await reloadProject(pid, `${out.result.id}: ${changeWords(op, out)}`, out.entity);
     return out;
   }
@@ -961,69 +1040,91 @@
     pick.focus();
   }
   // Tags: × removes one; + Tag opens a field that suggests the project's tags.
-  function tagChips(d) {
+  function tagChips(d, host) {
     const chip = (tg) => h('button', { class: 'chip', type: 'button', onclick: (e) => go('tag:' + tg, e.currentTarget) }, '#' + tg);
     if (!canEdit()) return (d.tags || []).map(chip);
-    const add = h('button', { class: 'chip add', type: 'button', title: 'Add a tag', onclick: () => addTag(add, d) }, '+ Tag');
+    const add = h('button', { class: 'chip add', type: 'button', title: 'Add a tag', onclick: () => {
+      const { wrap, field } = tagEditor(add, d, host);
+      add.replaceWith(wrap);
+      field.focus();
+    } }, '+ Tag');
+    const held = typedAt(host, d.id, 'tag');
+    // Added elsewhere since it was typed: nothing left to save.
+    if (held && (d.tags || []).includes(asTag(held.text)) && !held.about.includes(asTag(held.text))) host.typed.delete(held.key);
     return [...(d.tags || []).map((tg) => h('span', { class: 'tagged' }, chip(tg),
       h('button', { class: 'untag', type: 'button', title: `Remove #${tg}`, 'aria-label': `Remove tag ${tg}`,
-        onclick: () => edit('untag', d.id, { expect: d.hash, tags: [tg] }) }, '×'))), add];
+        onclick: () => edit('untag', d.id, { expect: d.hash, tags: [tg] }) }, '×'))), typedAt(host, d.id, 'tag') ? tagEditor(add, d, host).wrap : add];
   }
-  function addTag(btn, d) {
+  const asTag = (text) => text.trim().replace(/^#/, '');
+  function tagEditor(btn, d, host) {
     const list = h('datalist', { id: uid() }, [...S.tags.keys()].filter((t) => !(d.tags || []).includes(t)).sort().map((t) => h('option', { value: t })));
     const field = h('input', { class: 'field tag-field', type: 'text', list: list.id, placeholder: 'tag', 'aria-label': 'New tag', autocomplete: 'off', spellcheck: 'false' });
     const wrap = h('span', { class: 'tag-add' }, field, list);
-    const restore = () => { if (wrap.isConnected) wrap.replaceWith(btn); draftsChanged(); };
+    const typed = keepTyped(host, field, { ref: d.id, editor: 'tag', name: `New tag on ${d.id}`, about: d.tags || [] });
+    const close = () => { if (!wrap.isConnected) return; typed.forget(); wrap.replaceWith(btn); draftsChanged(); };
     field.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && field.value.trim()) { e.preventDefault(); const tg = field.value.trim().replace(/^#/, ''); restore(); edit('tag', d.id, { expect: d.hash, tags: [tg] }); }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); restore(); btn.focus(); }
+      if (e.key === 'Enter' && asTag(field.value)) {
+        e.preventDefault();
+        const text = field.value.trim();
+        edit('tag', d.id, { expect: d.hash, tags: [asTag(text)] }, { saved: () => typed.saved(text) });
+      }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); }
     });
     // Leaving it empty closes it; text typed is kept, to come back to.
-    field.addEventListener('blur', () => setTimeout(() => { if (!field.value.trim()) restore(); }, 150));
-    btn.replaceWith(wrap);
-    trackDraft({ el: field, name: `New tag on ${d.id}`, dirty: () => !!field.value.trim(), inline: true });
-    field.focus();
+    field.addEventListener('blur', () => setTimeout(() => { if (!field.value.trim()) close(); }, 150));
+    return { wrap, field };
   }
   // Fields: every declared scalar field gets an editor of its kind. A list or
   // nested value has none: szsdlc itself edits those by hand (C3).
   const SCALAR = new Set(['date', 'string', 'text', 'number', 'bool', 'ref', 'url']);
   const fieldEditable = (f, v) => canEdit() && (SCALAR.has(f.kind) || f.enum) && (v == null || typeof v !== 'object');
-  function fieldCellEditable(f, d, ctx) {
+  // The input for a field's kind, holding `v`, and the suggestions it needs on the page.
+  function fieldInput(f, v) {
+    if (f.enum) return [h('select', { class: 'field' }, f.enum.map((o) => h('option', { value: String(o), selected: String(o) === String(v ?? '') || null }, String(o))))];
+    if (f.kind === 'bool') return [h('input', { type: 'checkbox', checked: v === true || null })];
+    if (f.kind === 'date') return [h('input', { class: 'field', type: 'date', value: v ? String(v).slice(0, 10) : '' })];
+    if (f.kind === 'number') return [h('input', { class: 'field', type: 'number', step: 'any', value: v ?? '' })];
+    const list = f.kind === 'ref' ? h('datalist', { id: uid() }, S.rows.map((r) => h('option', { value: r.id }, plain(r.title)))) : null;
+    return [h('input', { class: 'field', type: 'text', value: v ?? '', list: list ? list.id : null, autocomplete: 'off' }), list];
+  }
+  // Whether what was typed can still go back into the item's editors as they are now.
+  function typedFits({ editor, text }, d, t) {
+    if (editor === 'tag') return canEdit();
+    const f = t.fields.find((x) => `field:${x.name}` === editor);
+    if (!f || !fieldEditable(f, d.fields[f.name])) return false;
+    const [input] = fieldInput(f, null);
+    putIn(input, text);
+    return typedIn(input) === text;
+  }
+  function fieldCellEditable(f, d, ctx, host) {
     const v = d.fields[f.name];
     const dd = h('dd', { class: 'editable' });
     const show = () => {
       dd.replaceChildren(fieldValue(f, v, ctx), fieldEditable(f, v)
-        ? h('button', { class: 'tbtn icon edit', type: 'button', title: `Edit ${humanize(f.name)}`, 'aria-label': `Edit ${humanize(f.name)}`, onclick: editNow }, icon('pencil')) : '');
-      draftsChanged();
+        ? h('button', { class: 'tbtn icon edit', type: 'button', title: `Edit ${humanize(f.name)}`, 'aria-label': `Edit ${humanize(f.name)}`, onclick: () => editNow()?.focus() }, icon('pencil')) : '');
     };
     function editNow() {
-      let input;
-      if (f.enum) input = h('select', { class: 'field' }, f.enum.map((o) => h('option', { value: String(o), selected: String(o) === String(v ?? '') || null }, String(o))));
-      else if (f.kind === 'bool') input = h('input', { type: 'checkbox', checked: v === true || null });
-      else if (f.kind === 'date') input = h('input', { class: 'field', type: 'date', value: v ? String(v).slice(0, 10) : '' });
-      else if (f.kind === 'number') input = h('input', { class: 'field', type: 'number', step: 'any', value: v ?? '' });
-      else {
-        const list = f.kind === 'ref' ? h('datalist', { id: uid() }, S.rows.map((r) => h('option', { value: r.id }, plain(r.title)))) : null;
-        input = h('input', { class: 'field', type: 'text', value: v ?? '', list: list ? list.id : null, autocomplete: 'off' });
-        if (list) dd.append(list);
-      }
+      const [input, list] = fieldInput(f, v);
       input.setAttribute('aria-label', humanize(f.name));
-      const value = () => (f.kind === 'bool' ? input.checked : input.value.trim());
-      const was = value();
-      trackDraft({ el: input, name: `${humanize(f.name)} of ${d.id}`, dirty: () => value() !== was, inline: true });
+      const typed = keepTyped(host, input, { ref: d.id, editor: `field:${f.name}`, name: `${humanize(f.name)} of ${d.id}`, tab: 'overview' });
+      const close = () => { typed.forget(); show(); draftsChanged(); };
+      if (typed.same) { close(); return null; }  // changed elsewhere, to just this
       const save = () => {
-        const x = value();
-        if (x === '' || x === String(v ?? '')) return show();  // szsdlc has no "unset"; nothing changed
-        edit('set', d.id, { expect: d.hash, values: { [f.name]: x } }).then((out) => { if (!out && dd.isConnected) show(); });
+        const x = trimmed(typedIn(input));
+        if (x === '' || (v != null && x === typed.now)) return close();  // szsdlc has no "unset"; nothing changed
+        edit('set', d.id, { expect: d.hash, values: { [f.name]: x } }, { saved: () => typed.saved(x) });
       };
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); save(); }
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); show(); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
       });
-      dd.replaceChildren(input, h('button', { class: 'btn small', type: 'button', onclick: save }, 'OK'), h('button', { class: 'btn small', type: 'button', onclick: show }, 'Cancel'));
-      input.focus();
+      const now = v == null || v === '' ? '(not set)' : f.kind === 'bool' ? (v ? 'Yes' : 'No') : String(typed.now);
+      dd.replaceChildren(input, list || '', h('button', { class: 'btn small', type: 'button', onclick: save }, 'OK'), h('button', { class: 'btn small', type: 'button', onclick: close }, 'Cancel'),
+        typed.changed ? h('span', { class: 'changed-note', role: 'status' }, `Changed elsewhere to ${now}`) : '');
+      return input;
     }
-    show();
+    const held = typedAt(host, d.id, `field:${f.name}`);
+    if (held && typedFits(held, d, { fields: [f] })) editNow(); else show();
     return dd;
   }
   // szsdlc validate, as a window: what is wrong, where, and the fix.
@@ -1769,6 +1870,7 @@
     });
     w.explorer = true;
     w.tabFor = new Map();
+    w.typed = new Map();  // text typed in its item pages and not saved (keepTyped)
     // The key keeps its original name so a saved setting survives the rename.
     w.hideClosed = store.get('hideDone') === '1';
     let cur = null, selPath = null;
@@ -1947,9 +2049,11 @@
       let status = '';
       if (k === 'item') {
         const row = S.byKey.get(normId(v));
-        if (!row) { pane.replaceChildren(h('p', { class: 'muted pad' }, `${v} is not in this project.`)); return; }
+        if (!row) { pane.replaceChildren(h('div', { class: 'item-page' }, h('p', { class: 'muted pad' }, `${v} is not in this project.`), typedLeft(w, v))); return; }
         setHash(row.id);
-        pane.replaceChildren(itemPage(row, w));
+        const shown = pane.querySelector(':scope > .item-page');
+        const page = itemPage(row, w, shown?.dataset.item === row.id ? shown : undefined);
+        if (page !== shown) pane.replaceChildren(page);
         status = `${row.id} · ${typeOf(row).label} · ${row.path}`;
       } else {
         const c = folderContent(k, v);
@@ -2078,20 +2182,22 @@
       guessed ? h('span', { class: 'muted wf-note' }, '(guessed: defaults not readable)') : null);
   }
 
-  function itemPage(row, host) {
+  // With `root`, that page of the same item is drawn again. It stays as it is
+  // until the item has been read, so nothing typed meanwhile is lost.
+  function itemPage(row, host, root = h('div', { class: 'item-page', 'data-item': row.id }, h('p', { class: 'muted pad' }, `Reading ${row.id}…`))) {
     const t = typeOf(row);
     const key = normId(row.id);
-    const root = h('div', { class: 'item-page', 'data-item': row.id }, h('p', { class: 'muted pad' }, `Reading ${row.id}…`));
+    const turn = root.turn = {};
     const pid = S.pid;
     // Right after an edit the server already sent the item as it is now.
     const pre = S.prefetched.get(key);
     (pre ? Promise.resolve(pre) : S.api.entity(row.id)).then((d) => {
-      if (!root.isConnected || S.pid !== pid) return;
-      if (!d) { root.replaceChildren(h('p', { class: 'bad pad' }, `Could not read ${row.id}.`)); return; }
+      if (!root.isConnected || root.turn !== turn || S.pid !== pid) return;
+      if (!d) { root.replaceChildren(h('p', { class: 'bad pad' }, `Could not read ${row.id}.`), typedLeft(host, row.id)); return; }
       const ctx = { root: 'sdlc', path: d.path };
       const kids = childrenOf(row.id);
       const tabs = [];
-      const overview = { id: 'overview', label: 'Overview', render: () => overviewTab(d, t, ctx) };
+      const overview = { id: 'overview', label: 'Overview', render: () => overviewTab(d, t, ctx, host) };
       const children = t.flags.can_parent || kids.length ? { id: 'children', label: `Children (${kids.length})`, render: () => childrenTab(kids, host) } : null;
       // A parent opens on its children; its own content is one tab away.
       if (children && kids.length) tabs.push(children, overview); else tabs.push(overview, ...(children ? [children] : []));
@@ -2105,11 +2211,15 @@
       }
       tabs.push({ id: 'relations', label: `Relations (${d.relations.length})`, render: () => relationsTab(row, host) });
       tabs.push({ id: 'documents', label: `Documents (${d.documents.length})`, render: () => documentsTab(d) });
-      root.replaceChildren(itemHeader(row, d, t), findingStrip(row) || '', tabbed(tabs, host?.tabFor?.get(key), (id) => host?.tabFor?.set(key, id)));
+      const refocus = holdFocus(host, row.id);
+      root.replaceChildren(itemHeader(row, d, t, host), typedLeft(host, row.id, (e) => typedFits(e, d, t)), findingStrip(row) || '',
+        tabbed(tabs, host?.tabFor?.get(key), (id) => host?.tabFor?.set(key, id)));
+      refocus();
+      draftsChanged();
     });
     return root;
   }
-  function itemHeader(row, d, t) {
+  function itemHeader(row, d, t, host) {
     const chain = [];
     for (let p = row.parent, n = 0; p && n < 12; n++) { const pr = S.byKey.get(normId(p)); if (!pr || chain.includes(pr)) break; chain.unshift(pr); p = pr.parent; }
     const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Parents' },
@@ -2120,7 +2230,7 @@
       statusControl(d, t),
       d.progress ? miniProgress(d.progress) : null,
       d.placement ? h('button', { class: 'chip', type: 'button', title: `Position ${d.placement.position} on ${d.placement.roadmap}`, onclick: (e) => openRoadmap(e.currentTarget) }, icon('calendar'), ` ${humanize(d.placement.horizon)} #${d.placement.position}`) : null,
-      tagChips(d));
+      tagChips(d, host));
     return h('header', { class: 'item-head' },
       icon(typeIcon(t), 32),
       h('div', { class: 'grow', style: { minWidth: 0 } }, crumbs,
@@ -2132,7 +2242,7 @@
         canDrop(row) ? h('button', { class: 'btn', type: 'button', title: `Abandon this, with a reason: szsdlc drop (to ${abandonedStatus(row)})`, onclick: (e) => dropItem(row, e.currentTarget) }, 'Drop…') : null,
         h('button', { class: 'btn', type: 'button', title: 'Open this item in a new Explorer window', onclick: () => openItem(row.id, null, { newWindow: true }) }, icon('newwin'), ' New window')));
   }
-  function overviewTab(d, t, ctx) {
+  function overviewTab(d, t, ctx, host) {
     const parentRel = S.schema.parent_relation;
     const details = h('fieldset', null, h('legend', null, 'Details'), h('dl', { class: 'kv' },
       h('dt', null, 'Type'), h('dd', null, `${t.label} (${t.prefix})`),
@@ -2142,7 +2252,7 @@
       t.relations_out.includes(parentRel) || d.parent ? [h('dt', null, humanize(parentRel)), h('dd', null, d.parent ? entLink(d.parent) : h('span', { class: 'muted' }, '(none)'))] : null,
       t.flags.schedulable ? [h('dt', null, 'Roadmap'), h('dd', null, d.placement ? `${humanize(d.placement.horizon)} #${d.placement.position}` : h('span', { class: 'muted' }, 'Not scheduled'))] : null));
     const fields = t.fields.length ? h('fieldset', null, h('legend', null, 'Fields'),
-      h('dl', { class: 'kv' }, t.fields.map((f) => [h('dt', null, humanize(f.name)), fieldCellEditable(f, d, ctx)]))) : null;
+      h('dl', { class: 'kv' }, t.fields.map((f) => [h('dt', null, humanize(f.name)), fieldCellEditable(f, d, ctx, host)]))) : null;
     const byKind = new Map();
     for (const r of d.relations) { const k = r.direction === 'out' ? `→ ${humanize(r.kind)}` : `← ${humanize(r.inverse || r.kind + ' (from)')}`; if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(r.id); }
     const links = h('fieldset', null, h('legend', null, 'Connections'), byKind.size
@@ -2940,7 +3050,7 @@
   }
   // Switching away hid `pid`'s windows: say so when one of them holds a draft.
   function tellHidden(pid) {
-    const hidden = draftsIn(pid).filter((d) => d.el.closest('.elsewhere'));
+    const hidden = draftsIn(pid).filter((d) => (d.win?.el || d.el).closest('.elsewhere'));
     if (!hidden.length) return;
     const said = `${countDrafts(hidden.length)} in ${projectName(pid)} ${hidden.length === 1 ? 'is' : 'are'} hidden.`;
     const front = explorerFor(null);
@@ -2993,11 +3103,15 @@
   function quietStatus(text) { const front = explorerFor(null); if (front) front.setStatus([text]); }
 
   // A redraw waits while someone is in the middle of something: a menu open,
-  // typing in the find field, or a drag. It is applied as soon as that ends.
+  // typing in the find field, a drag, or a date or an accented letter only half
+  // typed, which no page can give back. It is applied as soon as that ends.
   let dragging = false;
+  let composing = false;
+  for (const [ev, on] of [['compositionstart', true], ['compositionend', false]]) document.addEventListener(ev, () => { composing = on; });
   let pendingApply = null;
   function busy() {
-    return !!openMenuEl || dragging || draftsIn(S?.pid).some((d) => d.inline) || !!document.activeElement?.matches?.('.toolbar input[type="search"]');
+    const at = document.activeElement;
+    return !!openMenuEl || dragging || composing || !!at?.validity?.badInput || !!at?.matches?.('.toolbar input[type="search"]');
   }
   function whenIdle(fn) { if (busy()) pendingApply = fn; else { pendingApply = null; fn(); } }
   function flushPending() { if (pendingApply && !busy()) { const fn = pendingApply; pendingApply = null; fn(); } }

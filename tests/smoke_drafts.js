@@ -98,31 +98,40 @@ const { chromium } = require('playwright');
     await page.click(`${W} .item-page dd.editable button:has-text("Cancel")`);
     await page.waitForSelector('#tray-unsent', { state: 'hidden' });
   });
-  await step('a refresh that waited for a draft does not undo what was saved since', async () => {
-    // A background refresh on arrival, with changes: it waits while the field holds text.
+  await step('a refresh that waited does not undo what was saved since', async () => {
+    // A background refresh on arrival, with changes, is read before an idea is
+    // saved, and waits for an open menu until after it. Both are held up here.
+    const gate = () => { let open; const opened = new Promise((r) => { open = r; }); return { open, opened }; };
+    const refresh = gate(), save = gate();
     await page.route(`**/api/p/${first.id}/refresh`, async (route) => {
+      await refresh.opened;
       const r = await route.fetch();
       await route.fulfill({ response: r, json: { ...(await r.json()), arrived: true } });
     });
-    await page.click(`${W} .item-page button[aria-label="Edit Opened"]`);
-    await page.fill(`${W} .item-page dd.editable input[type=date]`, '2026-01-03');
+    await page.route(`**/api/p/${first.id}/capture`, async (route) => { await save.opened; await route.continue(); });
     await switchTo(second);
-    const reread = page.waitForResponse(async (r) => r.url().includes(`/api/p/${first.id}/refresh`));
     await switchTo(first);
-    await reread;
-    await page.waitForTimeout(1500);  // read, and waiting to be drawn
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('Alt+KeyI');
     await page.fill('.editor-text', 'Saved while a refresh waited');
     await page.click(`${editor} button:has-text("Save")`);
+    await page.click('#switcher');
+    await page.waitForSelector('.menu');
+    const read = page.waitForResponse((r) => r.url().endsWith(`/api/p/${first.id}/entities`));
+    refresh.open();
+    await (await read).finished();
+    await page.waitForTimeout(500);  // read, and waiting to be drawn
+    save.open();
     await page.waitForSelector('.editor-text', { state: 'detached' });
-    await page.waitForTimeout(1000);
-    await page.mouse.click(5, 400);  // idle again: whatever still waits is drawn now
-    await page.waitForTimeout(1000);
+    if (!(await page.$('.menu'))) throw new Error('the menu closed, so nothing waited');
+    await page.keyboard.press('Escape');  // idle again: whatever still waits is drawn now
+    await page.waitForSelector('.menu', { state: 'detached' });
+    await page.waitForTimeout(500);
     await page.click(`${W} .tree >> text="Inbox"`);
     await page.waitForSelector(`${W} td:has-text("maybe a dark scheme")`);  // the list is drawn
     if (!(await page.$(`${W} td:has-text("Saved while a refresh waited")`))) throw new Error('the saved idea is gone from the Inbox');
     await page.unroute(`**/api/p/${first.id}/refresh`);
+    await page.unroute(`**/api/p/${first.id}/capture`);
   });
   await step('a refine being filled in counts', async () => {
     const idea = (await (await fetch(`${base}api/p/${first.id}/entities`)).json()).find((r) => r.title === 'maybe a dark scheme');

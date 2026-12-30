@@ -461,6 +461,7 @@ dd.editable { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 dd.editable .edit { opacity: .55; padding: 0 2px; min-width: 0; height: 18px; }
 dd.editable:hover .edit, dd.editable .edit:focus-visible { opacity: 1; }
 dd.editable .field { min-width: 0; max-width: 220px; }
+.changed-note { flex-basis: 100%; font-style: italic; }
 .btn.small { min-width: 0; padding: 0 8px; height: 20px; }
 .tray-btn { border: 0; background: none; padding: 0; display: inline-flex; align-items: center; gap: 2px; cursor: pointer; font: inherit; color: inherit; }
 .tray-btn[hidden] { display: none; }

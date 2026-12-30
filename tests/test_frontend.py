@@ -161,12 +161,13 @@ def test_refining_with_an_agent_in_a_real_browser(remote, claude, monkeypatch): 
         server.server_close()
 
 
-def test_typed_text_survives_a_redraw_in_a_real_browser(project):
+def test_typed_text_survives_a_redraw_in_a_real_browser(project, monkeypatch):
     """Text in a field's editor and in + Tag, through every way the page is redrawn (WI-0107)."""
     if not _playwright_available():
         if os.environ.get("SZUI_REQUIRE_BROWSER"):
             pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
         pytest.skip("node playwright is not installed")
+    refuse_tag(monkeypatch, "refused")
     registry = Registry()
     registry.add(project)
     server = make_server(registry, "127.0.0.1", 0)
