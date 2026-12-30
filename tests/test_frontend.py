@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import szsdlc
+from conftest import refuse_tag, szsdlc
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import STATIC, make_server
 from test_locations import remote  # noqa: F401  (a fixture: a bare repository holding the project)
@@ -128,6 +128,32 @@ def test_drafts_count_as_unsaved_work_in_a_real_browser(project, tmp_path):
     try:
         script = Path(__file__).with_name("smoke_drafts.js")
         result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/"],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_refining_with_an_agent_in_a_real_browser(remote, claude, monkeypatch):  # noqa: F811
+    """✦ Refine… from Draft through replies to Apply (WI-0088): the real Agent SDK, with a stand-in `claude`."""
+    pytest.importorskip("claude_agent_sdk")
+    from szsdlc_ui_win95.agent import connect
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    exe, log = claude
+    monkeypatch.setenv("STUB_TYPE", "work_item")
+    refuse_tag(monkeypatch, "nope")  # so an Apply can be refused part way
+    registry = Registry()
+    registry.add(remote.as_uri())
+    server = make_server(registry, "127.0.0.1", 0, assistant=connect(str(exe)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        script = Path(__file__).with_name("smoke_assist.js")
+        result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/", str(log)],
                                 capture_output=True, text=True, timeout=180)
         assert result.returncode == 0, result.stdout + result.stderr
     finally:

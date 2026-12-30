@@ -6,7 +6,9 @@ or anything in `szsdlc_ui_win95.web`; a test holds that line (see AGENTS.md,
 injection.
 """
 
-from .errors import Conflict, Forbidden, Invalid, NotFound, Rejected, ServiceError, Stale
+from .assist import Assistant, AssistService, ProposalTool, Turn
+from .errors import Conflict, Forbidden, Invalid, NotFound, Rejected, ServiceError, Stale, Unavailable
 from .viewer import Raw, ViewerService
 
-__all__ = ["ServiceError", "NotFound", "Forbidden", "Invalid", "Conflict", "Stale", "Rejected", "Raw", "ViewerService"]
+__all__ = ["ServiceError", "NotFound", "Forbidden", "Invalid", "Conflict", "Stale", "Rejected", "Unavailable", "Raw",
+           "ViewerService", "Assistant", "AssistService", "ProposalTool", "Turn"]

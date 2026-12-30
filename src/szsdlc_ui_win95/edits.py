@@ -15,7 +15,9 @@ needs around them:
   agree;
 - **the edit log:** what this viewer did since its last send, for the list of
   unsent changes. Whether anything is unsent is the sdlc backend's to say
-  (`has_unsent_changes`); the log only names what this viewer did.
+  (`has_unsent_changes`); the log only names what this viewer did;
+- **a list of operations, applied in order** (`apply`), for a change a person
+  reviewed as a whole.
 
 Framework-free: no HTTP here. A refusal is raised as the `szsdlc.errors` class
 szsdlc raised.
@@ -24,10 +26,13 @@ szsdlc raised.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from szsdlc import errors as sz_errors
 from szsdlc import ops as sz_ops
 
 from . import locations
@@ -37,6 +42,24 @@ if TYPE_CHECKING:  # pragma: no cover
 
 #: The record a send makes. A git backend uses it as the commit subject.
 SEND_REASON = "szsdlc-ui-win95: send changes"
+
+#: The operations a list may hold, and the params each may carry. Left out on
+#: purpose: `set`'s `force` and `new`'s `status`, which step around the workflow.
+APPLICABLE: dict[str, frozenset[str]] = {
+    "refine": frozenset({"ref", "into", "title", "expect"}),
+    "new": frozenset({"type", "title"}),
+    "set": frozenset({"ref", "assignments", "expect"}),
+    "tag": frozenset({"ref", "tags", "expect"}),
+    "link": frozenset({"ref", "relation", "target", "expect"}),
+    "body_set": frozenset({"ref", "body", "expect"}),
+}
+#: The params that name an item. Only these take a placeholder, so a `$1`
+#: written in a title or a body stays what its author wrote.
+ITEM_PARAMS = ("ref", "target")
+#: The params that hold a list of texts; every other one is a text.
+LIST_PARAMS = ("assignments", "tags")
+#: `$2`: the item the second operation of the list made or changed.
+PLACEHOLDER = re.compile(r"\$([0-9]+)")
 
 
 @dataclass(frozen=True)
@@ -49,6 +72,13 @@ class Edit:
 
     def to_dict(self) -> dict:
         return {"at": self.at, "ref": self.ref, "op": self.op, "summary": self.summary}
+
+
+@dataclass(frozen=True)
+class Applied:
+    """What a list of operations came to: each `(op, result)` that ran, and the refusal that stopped it."""
+    ran: tuple[tuple[str, Any], ...]
+    refusal: sz_errors.SzsdlcError | None = None
 
 
 def describe_set(result: Any) -> str:
@@ -72,8 +102,30 @@ def describe_capture(text: str, width: int = 60) -> str:
     return "captured: " + (first if len(first) <= width else first[: width - 1] + "…")
 
 
+def describe_body(body: str) -> str:
+    """A `body_set` in words: `text replaced (3 lines)`."""
+    lines = len(body.strip().splitlines())
+    return f"text replaced ({lines} line{'' if lines == 1 else 's'})"
+
+
 def _plain(value: Any) -> str:
     return "(not set)" if value in (None, "") else str(value)
+
+
+#: Each logged operation, as the item it is listed under and what it did in words.
+LOGGED: dict[str, Callable[[Mapping[str, Any], Any], tuple[str, str]]] = {
+    "set": lambda params, result: (result.id, describe_set(result)),
+    "tag": lambda params, result: (result.id, describe_tags("tag", list(params["tags"]))),
+    "untag": lambda params, result: (result.id, describe_tags("untag", list(params["tags"]))),
+    "capture": lambda params, result: (result.id, describe_capture(params["text"])),
+    "new": lambda params, result: (result.id, f"created: {params['title']}"),
+    "refine": lambda params, result: (result.source, f"refined into {result.id}"),
+    # One line, as szsdlc's journal has it.
+    "drop": lambda params, result: (result.id, f"dropped: {' '.join(params['reason'].split())}"),
+    "schedule": lambda params, result: (result.entity, f"scheduled: {result.horizon} #{result.index + 1}"),
+    "link": lambda params, result: (result.id, f"{result.relation} {result.target}"),
+    "body_set": lambda params, result: (result.id, describe_body(result.body)),
+}
 
 
 class Edits:
@@ -88,69 +140,95 @@ class Edits:
     def set(self, ref: str, values: dict[str, str], *, expect: str,
             force: bool = False, reason: str | None = None) -> Any:
         """`szsdlc set`: each `field=value`, in order, through the workflow."""
-        params = {"ref": ref, "assignments": [f"{k}={v}" for k, v in values.items()],
-                  "expect": expect, "force": force, "reason": reason}
-        result = self._mutate("set", params)
-        self._record(result.id, "set", describe_set(result))
-        return result
+        return self._mutate("set", {"ref": ref, "assignments": [f"{k}={v}" for k, v in values.items()],
+                                    "expect": expect, "force": force, "reason": reason})
 
     def tag(self, ref: str, tags: list[str], *, expect: str) -> Any:
-        return self._tags("tag", ref, tags, expect)
+        return self._mutate("tag", {"ref": ref, "tags": list(tags), "expect": expect})
 
     def untag(self, ref: str, tags: list[str], *, expect: str) -> Any:
-        return self._tags("untag", ref, tags, expect)
-
-    def _tags(self, op: str, ref: str, tags: list[str], expect: str) -> Any:
-        result = self._mutate(op, {"ref": ref, "tags": list(tags), "expect": expect})
-        self._record(result.id, op, describe_tags(op, list(tags)))
-        return result
+        return self._mutate("untag", {"ref": ref, "tags": list(tags), "expect": expect})
 
     def capture(self, text: str, type_name: str | None = None) -> Any:
         """`szsdlc capture`: a thought into the intake type (named when there are several).
 
         No `expect`: nothing exists yet that could have changed since it was read.
         """
-        result = self._mutate("capture", {"text": text, "type": type_name})
-        self._record(result.id, "capture", describe_capture(text))
-        return result
+        return self._mutate("capture", {"text": text, "type": type_name})
+
+    def new(self, type_name: str, title: str) -> Any:
+        """`szsdlc new`: an item of a non-intake type, at its workflow's first status.
+
+        No `expect`, as with `capture`.
+        """
+        return self._mutate("new", {"type": type_name, "title": title})
+
+    def body_set(self, ref: str, body: str, *, expect: str) -> Any:
+        """`szsdlc body set`: the item's whole text, below the frontmatter."""
+        return self._mutate("body_set", {"ref": ref, "body": body, "expect": expect})
 
     def refine(self, ref: str, into: str, title: str | None = None, *, expect: str) -> Any:
         """`szsdlc refine`: an idea into a new entity of type `into`; the idea is marked completed."""
-        result = self._mutate("refine", {"ref": ref, "into": into, "title": title, "expect": expect})
-        self._record(result.source, "refine", f"refined into {result.id}")
-        return result
+        return self._mutate("refine", {"ref": ref, "into": into, "title": title, "expect": expect})
 
     def drop(self, ref: str, reason: str, *, expect: str) -> Any:
         """`szsdlc drop`: abandon an item, with a reason, through the same checked move as `set`."""
-        result = self._mutate("drop", {"ref": ref, "reason": reason, "expect": expect})
-        self._record(result.id, "drop", f"dropped: {' '.join(reason.split())}")  # one line, as szsdlc's journal
-        return result
+        return self._mutate("drop", {"ref": ref, "reason": reason, "expect": expect})
 
     def schedule(self, ref: str, horizon: str, *, expect: str, roadmap: str | None = None,
                  after: str | None = None, top: bool = False) -> Any:
         """`szsdlc schedule`: place an item on a roadmap, last in the horizon unless `after` or `top` says."""
-        result = self._mutate("schedule", {"ref": ref, "horizon": horizon, "roadmap": roadmap, "after": after,
-                                           "top": top, "expect": expect})
-        self._record(result.entity, "schedule", f"scheduled: {result.horizon} #{result.index + 1}")
-        return result
+        return self._mutate("schedule", {"ref": ref, "horizon": horizon, "roadmap": roadmap, "after": after,
+                                         "top": top, "expect": expect})
 
     def link(self, ref: str, relation: str, target: str) -> Any:
         """`szsdlc link`: one relation from `ref` to `target`.
 
         No `expect`: used right after the entity was made, by this same request.
         """
-        result = self._mutate("link", {"ref": ref, "relation": relation, "target": target})
-        self._record(result.id, "link", f"{relation} {result.target}")
-        return result
+        return self._mutate("link", {"ref": ref, "relation": relation, "target": target})
+
+    def apply(self, ops: Sequence[Mapping[str, Any]]) -> Applied:
+        """Run a list of `{op, params}` in order, stopping at the first refusal.
+
+        For a change a person reviewed as a whole. `$n` as an item stands for
+        what the list's nth operation made or changed, so a later one can name
+        an item that has no id yet.
+
+        The list is checked before anything runs, and a malformed one is
+        raised. Once it runs, a refusal comes back in the result: what ran is
+        kept, unsent and in the log, as any edit is. No other write by this
+        viewer lands in between.
+        """
+        _check(ops)
+        ran: list[tuple[str, Any]] = []
+        refusal = None
+        with self.project.lock:
+            try:
+                for entry in ops:
+                    params = {k: _filled(v, ran) if k in ITEM_PARAMS else v for k, v in entry["params"].items()}
+                    ran.append((entry["op"], self._call(entry["op"], params)))
+            except sz_errors.SzsdlcError as err:
+                refusal = err
+            finally:
+                self.project.reload()
+        return Applied(tuple(ran), refusal)
 
     def _mutate(self, op: str, params: dict) -> Any:
         with self.project.lock:
             try:
-                return sz_ops.call(op, params, str(self.project.sdlc_root))
+                return self._call(op, params)
             finally:
                 # Reloaded even after a refusal: a refusal writes nothing, but
                 # it may have been about a change made behind the page's back.
                 self.project.reload()
+
+    def _call(self, op: str, params: dict) -> Any:
+        """One operation, and its line in the log; the caller holds the lock and reloads."""
+        result = sz_ops.call(op, params, str(self.project.sdlc_root))
+        ref, summary = LOGGED[op](params, result)
+        self._record(ref, op, summary)
+        return result
 
     def send(self) -> Any:
         """`szsdlc sync`, once: render, then send unsent changes and take in others'.
@@ -201,3 +279,44 @@ class Edits:
             result = sz_ops.call("validate", {"limit": limit}, str(self.project.sdlc_root))
         return {"errors": result.errors, "warnings": result.warnings, "total": result.total,
                 "rows": [row.to_dict() for row in result.rows]}
+
+
+def _check(ops: Sequence[Mapping[str, Any]]) -> None:
+    """Refuse a list of operations that could not run as written, before any of it does."""
+    if not ops:
+        raise sz_errors.BadInput("There are no operations to apply.")
+    guarded: set[str] = set()
+    for number, entry in enumerate(ops, start=1):
+        op, params = entry.get("op"), entry.get("params")
+        if op not in APPLICABLE:
+            raise sz_errors.BadInput(f"Operation {number}: {op!r} cannot be applied from a list.",
+                                     fix=f"use one of: {', '.join(APPLICABLE)}")
+        where = f"Operation {number} ({op})"
+        if not isinstance(params, Mapping):
+            raise sz_errors.BadInput(f"{where} has no params.")
+        for name, value in params.items():
+            if name not in APPLICABLE[op]:
+                raise sz_errors.BadInput(f"{where}: {name!r} cannot be given in a list.",
+                                         fix=f"use {', '.join(sorted(APPLICABLE[op]))}")
+            if name in LIST_PARAMS:
+                if not isinstance(value, list) or not all(isinstance(text, str) for text in value):
+                    raise sz_errors.BadInput(f"{where}: {name} must be a list of texts.")
+            elif not isinstance(value, str):
+                raise sz_errors.BadInput(f"{where}: {name} must be a text.")
+            found = PLACEHOLDER.fullmatch(value) if name in ITEM_PARAMS else None
+            if found and not 1 <= int(found[1]) < number:
+                raise sz_errors.BadInput(f"{where}: {value} is not an earlier operation of the list.")
+        ref = params.get("ref")
+        if ref is not None and not PLACEHOLDER.fullmatch(ref):
+            # An item that was there before: a change to it since it was read
+            # must be refused. Checked once, as the list's own writes change it.
+            if params.get("expect"):
+                guarded.add(ref)
+            elif ref not in guarded:
+                raise sz_errors.BadInput(f"{where}: writing {ref} needs the hash it was read with, as expect.")
+
+
+def _filled(value: str, ran: Sequence[tuple[str, Any]]) -> str:
+    """`$n` as the id the nth operation gave; anything else as it is."""
+    found = PLACEHOLDER.fullmatch(value)
+    return ran[int(found[1]) - 1][1].id if found else value

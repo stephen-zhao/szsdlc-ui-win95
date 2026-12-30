@@ -1,0 +1,48 @@
+# Shows a pull request's screenshots in one comment, kept up to date.
+#
+# Commit PNGs under .github/pr-screenshots/ on the branch (AGENTS.md says how);
+# `x-before.png` and `x-after.png` are shown side by side. They still show after
+# a later commit deletes them. No screenshots: no comment.
+
+name: Screenshots
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  comment:
+    name: screenshots comment
+    # Fork PRs get a read-only token, so they cannot be commented on.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # the sticky comment
+    steps:
+      - name: Checkout, with history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Find the screenshots
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          python3 .github/pr_screenshots.py "origin/$BASE" HEAD "$GITHUB_REPOSITORY" > screenshots.md
+          cat screenshots.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -s screenshots.md ]; then echo "FOUND=true" >> "$GITHUB_ENV"; else echo "No screenshots in this pull request."; fi
+
+      - name: Comment them on the pull request
+        if: ${{ env.FOUND == 'true' }}
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: screenshots
+          path: screenshots.md

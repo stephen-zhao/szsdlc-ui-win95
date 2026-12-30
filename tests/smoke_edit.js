@@ -170,6 +170,7 @@ const { chromium } = require('playwright');
   await step('Refine… turns an idea into work with a parent', async () => {
     const idea = (await (await fetch(`${base}api/p/${pid}/entities`)).json()).find((r) => r.title === 'From the Inbox toolbar');
     await page.evaluate(([p, id]) => { location.hash = `#${p}--${id}`; }, [pid, idea.id]);
+    if (await page.$(`${W} .item-page button:has-text("✦")`)) throw new Error('✦ is offered by a viewer with no agent');
     await page.click(`${W} .item-page .head-actions button:has-text("Refine…")`);
     const dlg = '.window.active:has(.refine)';
     await page.waitForSelector(`${dlg} .refine-parent:not([hidden])`);
