@@ -298,19 +298,37 @@ def test_the_reason_is_kept_when_it_is_read_late(far, monkeypatch):
         assistant().turn(FEATURE, "x")
 
 
-def test_a_far_side_that_never_answers_says_so(monkeypatch):
-    """The SDK gives up on its own first message, and closes. Its wait is a minute, so it is played here."""
-    monkeypatch.setattr(gateway_ssh, "CLOSE_GRACE", 0.5)
-    deaf = (sys.executable, "-c", "import time; time.sleep(60)")
-    connection = Ssh("the build box", "box", ssh=deaf).connect(Assistant().options("x", Recorder([TOOL])), 300)
+def given_up_on(runner: Ssh, after: float = 0.5) -> str:
+    """Why, when the SDK gives up on its own first message and closes. Its wait is a minute, so it is played here."""
+    connection = runner.connect(Assistant().options("x", Recorder([TOOL])), 300)
 
     async def give_up():
         transport = connection.client._custom_transport
         await transport.connect()
+        await asyncio.sleep(after)
         await transport.close()
         return await connection.why()
 
-    assert "Claude Code on the build box did not answer" in str(asyncio.run(give_up()))
+    return str(asyncio.run(give_up()))
+
+
+def test_an_ssh_that_hangs_says_so(monkeypatch):
+    monkeypatch.setattr(gateway_ssh, "CLOSE_GRACE", 0.5)
+    deaf = (sys.executable, "-c", "import time; time.sleep(60)")
+    assert "Claude Code on the build box did not answer" in given_up_on(Ssh("the build box", "box", ssh=deaf))
+
+
+@posix
+def test_a_far_claude_that_hangs_says_so(far):
+    """Closing ends it by itself, and that says nothing of why."""
+    (far / ".local/bin" / PROGRAM).write_text("#!/bin/sh\nexec sleep 200\n", encoding="utf-8")
+    runner = Ssh("the build box", "me@box", claude=PROGRAM, ssh=STAND_IN)
+    assert "Claude Code on the build box did not answer" in given_up_on(runner)
+
+
+def test_a_reason_ssh_gave_stands_even_when_it_was_closed_first(far, monkeypatch):
+    monkeypatch.setenv("STUB_SSH_FAILS", "me@box: Permission denied (publickey).")
+    assert "did not accept an SSH key" in given_up_on(Ssh("the build box", "me@box", ssh=STAND_IN), after=0)
 
 
 @posix

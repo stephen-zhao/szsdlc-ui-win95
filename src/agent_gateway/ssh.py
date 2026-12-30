@@ -100,6 +100,12 @@ def claude_arguments(options: Any) -> list[str]:
     return arguments
 
 
+def _last(said: str) -> str | None:
+    """The last thing said, but for what ssh says when all is well."""
+    return next((x.strip() for x in reversed(said.splitlines())
+                 if x.strip() and not x.startswith("Warning: Permanently added")), None)
+
+
 def no_ssh() -> AssistantError:
     return AssistantError("This computer has no ssh program.", "Install OpenSSH's client, then try again.")
 
@@ -112,8 +118,8 @@ class SshTransport(Transport):
         #: Whether anything came back, so a connection that was lost can be told from one never made.
         self.answered = False
         self.missing = False
-        #: Whether it had to be ended, since it did not end by itself once it was closed.
-        self.cut = False
+        #: Whether it was closed while it still ran, so that how it ended says nothing of why.
+        self.closed_first = False
         self._process: asyncio.subprocess.Process | None = None
         self._said = b""
         self._listening: asyncio.Task | None = None
@@ -166,12 +172,12 @@ class SshTransport(Transport):
     async def close(self) -> None:
         if self._process is None:
             return
+        self.closed_first = self._process.returncode is None
         await self.end_input()
         try:
             await self._ending()
         finally:
             if self._process.returncode is None:
-                self.cut = True
                 with contextlib.suppress(ProcessLookupError):
                     self._process.kill()
                 await self._process.wait()
@@ -211,10 +217,11 @@ class Ssh:
         async def why() -> AssistantError | None:
             if transport.missing:
                 return no_ssh()
-            if transport.cut:
+            code, said = await transport.outcome()
+            ours = code in (255, NO_CLAUDE, NO_DIRECTORY)  # a reason of its own, whoever was first
+            if transport.closed_first and not transport.answered and not ours and _last(said) is None:
                 return AssistantError(f"Claude Code on {self.name} did not answer.",
                                       "Connect to it with ssh and run claude there, to see whether it starts.")
-            code, said = await transport.outcome()
             return self.explain(code, said, transport.answered)
 
         return Connection(ClaudeSDKClient(options, transport=transport), why)
@@ -251,9 +258,7 @@ class Ssh:
             if re.search(r"unknown option", said, re.IGNORECASE):
                 return AssistantError(f"Claude Code on {name} is too old for this.", "Run claude update there.")
             if code:
-                last = next((x.strip() for x in reversed(said.splitlines())
-                             if x.strip() and not x.startswith("Warning: Permanently added")), "it did not say why")
-                return AssistantError(f"Claude Code on {name} stopped: {last}")
+                return AssistantError(f"Claude Code on {name} stopped: {_last(said) or 'it did not say why'}")
             return None
         if answered:
             return AssistantError(f"The connection to {name} was lost.", "Try again.")
