@@ -42,6 +42,8 @@ jobs:
         run: uv sync --all-extras --dev
 
       - name: Run pytest with coverage
+        env:
+          SZUI_REQUIRE_SSHD: "1" # the runner has one, so tests over a real SSH connection must run
         run: >-
           uv run --with pytest-cov pytest
           --cov

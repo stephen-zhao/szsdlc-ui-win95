@@ -11,16 +11,15 @@ from __future__ import annotations
 import json
 import secrets
 from http import HTTPStatus
-from typing import Any, Callable, Sequence
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from fastapi import Request
 from pydantic import BaseModel, ValidationError
 
 from .map_responses import Refused, problem
-from .wire_model import (AssistApplyRequest, AssistItem, AssistRefineRequest, AssistReplyRequest, CaptureRequest,
-                         DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, ScheduleRequest, SetRequest,
-                         TagRequest)
+from .wire_model import (AssistApplyRequest, AssistReplyRequest, AssistStartRequest, CaptureRequest, DropRequest,
+                         OpenProjectRequest, RefineRequest, RefreshRequest, ScheduleRequest, SetRequest, TagRequest)
 
 #: KiB. A whole draft holds the text of several items, so its routes take more than one edit does.
 MAX_BODY = 64
@@ -127,23 +126,19 @@ def schedule_args(body: dict) -> dict:
             "top": asked.top}
 
 
-def _items(asked: Sequence[AssistItem]) -> list[dict]:
-    return [item.model_dump() for item in asked]
-
-
-def assist_refine_args(body: dict) -> dict:
-    """An assisted Refine body as the service's keyword arguments."""
-    asked = validated(AssistRefineRequest, body)
-    return {"note": asked.note, "items": None if asked.items is None else _items(asked.items)}
+def assist_start_args(body: dict) -> dict:
+    """The body that starts a draft as the service's keyword arguments."""
+    asked = validated(AssistStartRequest, body)
+    return {"note": asked.note, "draft": asked.draft}
 
 
 def assist_reply_args(body: dict) -> dict:
     """A reply to a draft as the service's keyword arguments."""
     asked = validated(AssistReplyRequest, body)
-    return {"message": asked.message, "items": None if asked.items is None else _items(asked.items)}
+    return {"message": asked.message, "draft": asked.draft}
 
 
 def assist_apply_args(body: dict) -> dict:
     """An Apply body as the service's keyword arguments."""
     asked = validated(AssistApplyRequest, body)
-    return {"ref": asked.ref, "items": _items(asked.items), "expect": asked.expect}
+    return {"draft": asked.draft, "expect": asked.expect}

@@ -10,7 +10,7 @@ from pathlib import Path
 import szsdlc
 
 from . import __version__, export
-from .agent import AgentError, connect
+from .agent import AgentError, check, connect
 from .project import ProjectError
 from .registry import Registry
 from .server import make_server
@@ -38,10 +38,17 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-open", action="store_true", help="refuse File > Open project from the browser")
     ap.add_argument("--read-only", action="store_true",
                     help="refuse every edit; the viewer then never changes a record")
-    ap.add_argument("--agent", nargs="?", const="", metavar="CLAUDE",
-                    help="turn on agentic actions, run by Claude Code on this computer as it is set up here, so "
-                         "no API key is needed where it is logged in; "
-                         "CLAUDE names its program (default: the Agent SDK's own). Needs the [agent] extra")
+    agent = ap.add_mutually_exclusive_group()
+    agent.add_argument("--agent", nargs="?", const="", metavar="CLAUDE",
+                       help="turn on agentic actions, run by Claude Code on this computer as it is set up here, so "
+                            "no API key is needed where it is logged in; "
+                            "CLAUDE names its program (default: the Agent SDK's own). Needs the [agent] extra")
+    agent.add_argument("--agent-config", metavar="FILE",
+                       help="turn on agentic actions, run by Claude Code on the computers this TOML file lists: this "
+                            "one, or others reached over SSH. Needs the [agent] extra")
+    ap.add_argument("--agent-check", action="store_true",
+                    help="try the agent for real on each of its computers, say what works and how to fix what does "
+                         "not, and exit. Runs two short turns on each, which count as your own use of it")
     ap.add_argument("--host", default="127.0.0.1", help="interface to bind (default: loopback only)")
     ap.add_argument("--port", type=int, default=8095, help="port (0 picks a free one; default 8095)")
     ap.add_argument("--open", action="store_true", help="open a browser once serving")
@@ -86,10 +93,16 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
         # Before the projects, which can take a while to open. A snapshot has no actions at all.
-        assistant = connect(args.agent) if args.agent is not None and not args.export else None
+        asked = args.agent is not None or args.agent_config is not None or args.agent_check
+        assistant = connect(args.agent or "", args.agent_config) if asked and not args.export else None
     except AgentError as err:
         print(f"szsdlc-ui-win95: {err}", file=sys.stderr)
         return 2
+    if args.agent_check and assistant:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="replace")  # it repeats what other programs say, in any characters
+        print(f"szsdlc-ui-win95 {__version__} (szsdlc {szsdlc.__version__})")
+        return 0 if check(assistant) else 1
     registry = open_projects(args)
 
     if args.export:

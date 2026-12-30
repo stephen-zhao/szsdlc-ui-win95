@@ -12,6 +12,8 @@ on:
       - "tests/test_desktop.py"
       - "tests/test_tray.py"
       - "tests/test_installer.py"
+      - "tests/test_agent*.py"
+      - "tests/stub_*.py"
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/windows.yml"
@@ -59,6 +61,13 @@ jobs:
 
       - name: Run the desktop app's tests
         run: uv run --extra windows pytest tests/test_desktop.py tests/test_tray.py tests/test_installer.py -rs
+
+      # --agent, here and over SSH, with stand-ins for claude and ssh. distlib makes the stand-in a program.
+      - name: Run the agent gateway's tests
+        shell: bash
+        run: >-
+          uv run --extra windows --extra agent --with distlib
+          pytest tests/test_agent.py tests/test_agent_gateway_*.py -rs
 
   installer:
     name: setup program

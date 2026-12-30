@@ -45,6 +45,7 @@ szsdlc-ui-win95 ~/code/app --export app.html          # one self-contained HTML 
 szsdlc-ui-win95 --port 0                              # any free port
 szsdlc-ui-win95 --read-only                           # look, never edit
 szsdlc-ui-win95 --agent                               # with agentic actions (✦), see below
+szsdlc-ui-win95 --agent-config ~/.config/szsdlc/agents.toml   # the same, run on another computer over SSH
 ```
 
 A project can be opened from **any location, whatever backend keeps it**: on
@@ -186,13 +187,15 @@ it.
 They need the `agent` extra, which brings the
 [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) and its
 own `claude` program (over 300 MB), and Claude Code set up on the computer the
-viewer runs on. **If you already use Claude Code there, that is enough: no API
+viewer runs on, or on [another one](#claude-code-on-another-computer) it can
+reach over SSH. **If you already use Claude Code there, that is enough: no API
 key is needed.**
 
 ```sh
 pip install 'zhaostephen-szsdlc-ui-win95[agent]'     # or: uv tool install 'zhaostephen-szsdlc-ui-win95[agent]'
 
-szsdlc-ui-win95 --agent
+szsdlc-ui-win95 --agent                # Claude Code on this computer
+szsdlc-ui-win95 --agent --agent-check  # try it for real first: what works, and how to fix what does not
 ```
 
 - **It runs Claude Code as you have it set up:** your own login, or an API key
@@ -202,10 +205,10 @@ szsdlc-ui-win95 --agent
 - **`--agent CLAUDE`** runs a `claude` program you name instead. Put projects
   before it, or `--` between them: `szsdlc-ui-win95 ~/code/app --agent`.
 - **Credentials are Claude Code's business.** The viewer never asks for, reads
-  or stores any: Claude Code uses what it finds on the computer the viewer runs
-  on. If it finds none, the window shows its message.
+  or stores any: Claude Code uses what it finds on the computer it runs on. If
+  it finds none, the window says so, and where to log in.
 - **Use your own, for yourself.** Anyone who can reach the viewer drafts with
-  the login on its computer, so do not combine `--agent` with a `--host`
+  that login, so do not combine an agent with a `--host`
   others can reach. Anthropic's
   [terms](https://code.claude.com/docs/en/legal-and-compliance) also do not
   allow running other people's requests on your Claude plan.
@@ -214,9 +217,76 @@ szsdlc-ui-win95 --agent
   and the ID and title of each open item that could be a parent. No other
   item's text. Claude Code keeps its own transcript on that computer, as for
   any session.
-- **Claude Code on another computer,** reached over SSH, is planned
-  (WI-0089). For now it runs on the viewer's own.
 - **Not in the Windows app yet,** nor with `--read-only`.
+
+### Claude Code on another computer
+
+The viewer can run on one computer and Claude Code on another, over your own
+`ssh`. The other computer needs only Claude Code and a login to it: no szsdlc,
+no viewer and no API key. It can be Linux, a Mac or WSL, with sh, bash, zsh or
+fish as your shell. The viewer's own can also be Windows, whose OpenSSH client
+is enough.
+
+1. **Make SSH work without asking anything.** From the viewer's computer, in a
+   terminal:
+
+   ```sh
+   ssh buildbox
+   ```
+
+   Accept its host key the first time. If it asks for a password, set up a key
+   (`ssh-keygen`, then `ssh-copy-id buildbox`). A key with a passphrase has to
+   be in your SSH agent (`ssh-add`), since the viewer cannot ask for it. The
+   viewer always makes its own connection, never one shared by `ControlMaster`.
+2. **Log in to Claude Code there, in that same SSH session:** run `claude`,
+   then `/login`, and open the link it shows in any browser. On a Mac, do this
+   even if you use Claude Code at its own screen: that login is in the
+   Keychain, which can be locked for SSH.
+3. **List it in a file** on the viewer's computer, for example
+   `~/.config/szsdlc/agents.toml`:
+
+   ```toml
+   [targets."build box"]     # the name you will see in the viewer
+   kind = "ssh"
+   host = "buildbox"         # as you give it to ssh: a name from ~/.ssh/config, or user@host
+   ```
+
+4. **Check it.** This connects, runs two short turns, and says for the first
+   step that fails how to fix it. It leaves out host names, addresses, paths
+   and your name, so you can pass the output on; look it over first.
+
+   ```sh
+   szsdlc-ui-win95 --agent-config ~/.config/szsdlc/agents.toml --agent-check
+   ```
+
+5. **Start the viewer** with the same option, without `--agent-check`. The ✦
+   window's status bar names the computer that will answer.
+
+The file can hold more:
+
+```toml
+default = "build box"        # where agentic actions run; the first target when left out
+
+[targets."build box"]
+kind = "ssh"
+host = "buildbox"
+claude = "~/bin/claude"      # its program, if a login shell there does not find it
+directory = "~/work"         # where it starts; the home directory when left out
+
+[targets."this computer"]
+kind = "local"               # claude and directory can be set here too
+
+[features]
+refine = "this computer"     # one action elsewhere than the default
+```
+
+- **Nothing is chosen by a request.** The browser learns a target's name, never
+  its host, and cannot name another host or program.
+- **It ends with your work.** Stop, or closing the window, ends Claude Code
+  there too, within seconds. So does a lost connection once that computer
+  notices, and a turn there never runs longer than six minutes.
+- **Your drafts travel over that SSH connection,** and Claude Code keeps its
+  transcript on the computer it runs on.
 
 ## On Windows, without Python
 
@@ -303,13 +373,14 @@ the launch token in the page, like every write. A refusal is
 409 for a stale write, 422 for a gate, 400 for bad input, 404 for an unknown
 item.
 
-`agentic` in `/api/meta` says whether agentic actions can be used. They are
-`POST …/entities/<ref>/assist/refine` (a draft) and `POST
-/api/p/<project>/assist/<session>/reply` (a change to it), which write nothing,
-and `POST /api/p/<project>/assist/apply`, which makes the reviewed items. A
-turn answers when it ends, a client that goes away ends it, and 502 means the
-agent did not answer. When a step is refused part way, `left` in the answer to
-apply is what to correct and send again.
+`agentic` in `/api/meta` says whether agentic actions can be used, and
+`agents` names, for each one, the computer that answers. They are
+`POST …/entities/<ref>/assist/<action>` (a draft; `refine` is the one there is)
+and `POST /api/p/<project>/assist/<session>/reply` (a change to it), which write
+nothing, and `POST …/entities/<ref>/assist/<action>/apply`, which does what the
+reviewed `draft` says. A turn answers when it ends, a client that goes away ends
+it, and 502 means the agent did not answer. When a step is refused part way,
+`left` in the answer to apply is what to correct and send again.
 
 ## Develop
 

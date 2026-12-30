@@ -32,6 +32,7 @@ const { chromium } = require('playwright');
   await step('it opens from the header, once per idea', async () => {
     await open();
     await page.waitForSelector(`${W} .assist-log:has-text("${IDEA}")`);
+    await page.waitForSelector(`${W} .statusbar:has-text("Runs on the viewer's computer")`);
     same('Apply before a draft', await page.isVisible(button('Apply')), false);
     await page.evaluate(() => [...document.querySelectorAll('.item-page .head-actions button')].find((b) => b.textContent.startsWith('✦')).click());
     same('windows', await page.locator(W).count(), 1);

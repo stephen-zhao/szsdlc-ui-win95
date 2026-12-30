@@ -16,7 +16,7 @@ import pytest
 
 pytest.importorskip("claude_agent_sdk")
 
-from agent_gateway import Assistant, AssistantError, Call, ProposalTool, assistant  # noqa: E402
+from agent_gateway import Assistant, AssistantError, Call, Feature, Local, ProposalTool, assistant  # noqa: E402
 
 SCHEMA = {"type": "object", "required": ["title"], "additionalProperties": False,
           "properties": {"title": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}}
@@ -25,7 +25,7 @@ TOOL = ProposalTool("propose_items", "Propose the items.", SCHEMA)
 
 def test_a_turn_runs_end_to_end_through_the_sdk(claude):
     exe, log = claude
-    turn = Assistant(cli_path=str(exe)).turn("Be brief.", "Refine IDEA-0001", [TOOL])
+    turn = Assistant(Local(str(exe))).turn(Feature("draft", "Be brief.", [TOOL]), "Refine IDEA-0001")
 
     assert turn.session == "stub-session-1"
     assert turn.text == "Proposed: Refine with an agent"
@@ -45,7 +45,7 @@ def test_a_turn_runs_end_to_end_through_the_sdk(claude):
 
 def test_the_lockdown_reaches_the_command_line(claude):
     exe, log = claude
-    Assistant(cli_path=str(exe)).turn("Be brief.", "x", [TOOL])
+    Assistant(Local(str(exe))).turn(Feature("draft", "Be brief.", [TOOL]), "x")
     argv = json.loads(log.read_text(encoding="utf-8"))["argv"]
 
     def value(flag):
@@ -66,9 +66,19 @@ def test_the_lockdown_reaches_the_command_line(claude):
     assert value("--resume") is None
 
 
+def test_the_context_goes_over_the_connection_and_not_on_the_command_line(claude):
+    """However long it is: Windows stops a command line at about 32 000 characters."""
+    exe, log = claude
+    context = "The idea: a secret plan.\n" * 20_000
+    turn = Assistant(Local(str(exe))).turn(Feature("draft", "Be brief.", [TOOL], context), "Refine it", session=None)
+    seen = json.loads(log.read_text(encoding="utf-8"))
+    assert turn.calls and (seen["context"], seen["user"]) == ([context], "Refine it")
+    assert "secret" not in " ".join(seen["argv"])
+
+
 def test_a_reply_resumes_the_session(claude):
     exe, log = claude
-    turn = Assistant(cli_path=str(exe)).turn("Be brief.", "Shorter title", [TOOL], session="stub-session-1")
+    turn = Assistant(Local(str(exe))).turn(Feature("draft", "Be brief.", [TOOL]), "Shorter title", session="stub-session-1")
     argv = json.loads(log.read_text(encoding="utf-8"))["argv"]
     assert "--resume=stub-session-1" in argv or argv[argv.index("--resume") + 1] == "stub-session-1"
     assert turn.calls == [Call("propose_items", {"title": "Retitled after the reply"})]
@@ -79,10 +89,11 @@ def test_a_turn_that_takes_too_long_is_stopped(claude, monkeypatch):
     monkeypatch.setenv("STUB_HANG", "1")
     began = time.monotonic()
     with pytest.raises(AssistantError, match="stopped after 1 seconds"):
-        Assistant(cli_path=str(exe), timeout=1).turn("Be brief.", "x", [TOOL])
+        Assistant(Local(str(exe)), timeout=1).turn(Feature("draft", "Be brief.", [TOOL]), "x")
     assert time.monotonic() - began < 30, "it does not wait for the program"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="os.kill(pid, 0) asks nothing on Windows; it sends Ctrl+C")
 def test_a_cancelled_turn_ends_its_program(claude, monkeypatch):
     exe, log = claude
     monkeypatch.setenv("STUB_HANG", "1")
@@ -99,19 +110,19 @@ def test_a_cancelled_turn_ends_its_program(claude, monkeypatch):
     threading.Thread(target=when_running, daemon=True).start()
     began = time.monotonic()
     with pytest.raises(AssistantError, match="cancelled"):
-        Assistant(cli_path=str(exe)).turn("Be brief.", "x", [TOOL], cancel=cancel)
+        Assistant(Local(str(exe))).turn(Feature("draft", "Be brief.", [TOOL]), "x", cancel=cancel)
     assert time.monotonic() - began < 30, "it does not wait for the program"
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid.read_text(encoding="utf-8")), 0)
 
 
 def test_a_turn_nobody_cancels_is_as_before(claude):
-    turn = Assistant(cli_path=str(claude[0])).turn("Be brief.", "x", [TOOL], cancel=threading.Event())
+    turn = Assistant(Local(str(claude[0]))).turn(Feature("draft", "Be brief.", [TOOL]), "x", cancel=threading.Event())
     assert len(turn.calls) == 1 and not turn.is_error
 
 
 def test_a_failed_turn_says_why(claude, monkeypatch):
     exe, _ = claude
     monkeypatch.setenv("STUB_FAIL", "Not logged in")
-    turn = Assistant(cli_path=str(exe)).turn("Be brief.", "x", [TOOL])
+    turn = Assistant(Local(str(exe))).turn(Feature("draft", "Be brief.", [TOOL]), "x")
     assert turn.is_error and turn.text == "Not logged in" and turn.calls == []

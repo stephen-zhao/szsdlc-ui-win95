@@ -14,6 +14,8 @@ the schema allows). $STUB_FAIL makes it fail as Claude Code does when it is not
 signed in; $STUB_HANG makes it never answer. $STUB_PID names a file for its
 process id, written once it has the message. The log is optional.
 
+The log keeps the message's last text as `user`, and any before it as `context`.
+
 A message can also say how its own turn goes, for a test that drives the page:
 `!fail WHY` fails, `!talk TEXT` answers without proposing, `!slow` takes a while,
 and `!slowfail WHY` takes one to fail.
@@ -69,6 +71,8 @@ def turn(resumed: bool) -> None:
     tool = tools["response"]["mcp_response"]["result"]["tools"][0]
     title = "Retitled after the reply" if resumed else "Refine with an agent"
     wrong, right = {"tags": "not-a-list"}, {"title": title}
+    if "ready" in tool["inputSchema"]["properties"]:  # the gateway's own check
+        wrong, right = {"ready": "maybe"}, {"ready": True}
     if "items" in tool["inputSchema"]["properties"]:
         types = tool["inputSchema"]["properties"]["items"]["items"]["properties"]["type"]["enum"]
         item = {"type": os.environ.get("STUB_TYPE", types[0]), "title": title,
@@ -84,13 +88,18 @@ def turn(resumed: bool) -> None:
 
 
 def talk(text: str, is_error: bool = False) -> None:
-    send({"type": "assistant", "session_id": SESSION,
+    # Claude Code marks the message that says it has no login; what it says is no sign of that.
+    marked = {"error": "authentication_failed"} if is_error and text.startswith("Not logged in") else {}
+    send({"type": "assistant", "session_id": SESSION, **marked,
           "message": {"role": "assistant", "model": "stub", "content": [{"type": "text", "text": text}]}})
     send({"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 0, "is_error": is_error,
           "num_turns": 1, "session_id": SESSION, "result": text})
 
 
 def main() -> None:
+    if sys.argv[1:] == ["--version"]:
+        print("0.0.0 (stand-in)")
+        return
     resumed = any(a == "--resume" or a.startswith("--resume=") for a in sys.argv)
     try:
         while (msg := read()) is not None:
@@ -101,13 +110,16 @@ def main() -> None:
                 if sub not in ("initialize", "interrupt"):
                     log.setdefault("other_requests", []).append(sub)
             elif msg.get("type") == "user":
-                log["user"] = msg["message"]["content"]
+                content = msg["message"]["content"]
+                texts = [content] if isinstance(content, str) else [b["text"] for b in content]
+                log["context"], log["user"] = texts[:-1], texts[-1]
                 order, _, words = str(log["user"]).split("\n")[0].partition(" ")
                 if os.environ.get("STUB_PID"):
                     with open(os.environ["STUB_PID"] + ".new", "w", encoding="utf-8") as fh:
                         fh.write(str(os.getpid()))
                     os.replace(os.environ["STUB_PID"] + ".new", os.environ["STUB_PID"])
-                if os.environ.get("STUB_HANG"):
+                # The gateway's check asks for the numbers to have something to stop.
+                if os.environ.get("STUB_HANG") or str(log["user"]).startswith("Write the numbers"):
                     time.sleep(60)
                 elif order == "!fail" or os.environ.get("STUB_FAIL"):
                     talk(words if order == "!fail" else os.environ["STUB_FAIL"], is_error=True)
