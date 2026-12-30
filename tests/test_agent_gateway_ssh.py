@@ -10,6 +10,7 @@ the real one on its PATH, which would then answer, on its owner's login.
 
 from __future__ import annotations
 
+import asyncio
 import getpass
 import json
 import os
@@ -18,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -118,7 +120,8 @@ def test_a_turn_and_a_reply_pass_through(far):
 
 
 def test_the_program_is_claude_unless_named():
-    command = Ssh("x", "box").connect(Assistant().options("Be brief.", Recorder([TOOL])), 300).client._custom_transport.command
+    connection = Ssh("x", "box").connect(Assistant().options("Be brief.", Recorder([TOOL])), 300)
+    command = connection.client._custom_transport.command
     far = shlex.split(shlex.split(command[-1])[-1])
     assert command[0] == "ssh" and far[far.index("sh", 4) + 1:][:3] == ["claude", "", "360"]
 
@@ -128,7 +131,7 @@ def test_ssh_never_asks_and_forwards_nothing(far):
     given = json.loads((far / "ssh.json").read_text(encoding="utf-8"))
     assert given[-3:-1] == ["--", "me@box"]
     options = given[:-3]
-    assert {"-T", "-a", "-x", "BatchMode=yes", "ClearAllForwardings=yes"} <= set(options)
+    assert {"-T", "-a", "-x", "BatchMode=yes", "ClearAllForwardings=yes", "ControlPath=none"} <= set(options)
 
 
 @pytest.mark.parametrize("host", ["", "-oProxyCommand=calc", "a b", "a\nb"])
@@ -179,7 +182,8 @@ def test_it_starts_where_it_is_told(far):
     program = far / "elsewhere" / PROGRAM
     program.parent.mkdir()
     shutil.move(far / ".local/bin" / PROGRAM, program)
-    program.write_text(program.read_text(encoding="utf-8").replace("exec ", 'pwd > "$HOME/pwd"\nexec '), encoding="utf-8")
+    text = program.read_text(encoding="utf-8").replace("exec ", 'pwd > "$HOME/pwd"\nexec ')
+    program.write_text(text, encoding="utf-8")
     assert assistant(claude=f"~/elsewhere/{PROGRAM}", directory="~/work here").turn(FEATURE, "x").calls
     assert (far / "pwd").read_text(encoding="utf-8").strip() == str(far / "work here")
 
@@ -274,6 +278,51 @@ def test_not_logged_in_there_says_how(far):
     assert "Log in on the build box" in turn.fix and "/login" in turn.fix
 
 
+def test_a_failed_turn_that_talks_about_logging_in_is_not_a_missing_login(far):
+    turn = assistant().turn(FEATURE, "!fail I read the idea about the /login page and token authentication.")
+    assert turn.is_error and "/login page" in turn.text and turn.fix == ""
+
+
+@posix
+def test_the_reason_is_kept_when_it_is_read_late(far, monkeypatch):
+    """What was said on the side can still be on its way when the program has ended."""
+    (far / ".local/bin" / PROGRAM).write_text("#!/bin/sh\necho 'Something broke' >&2; exit 3\n", encoding="utf-8")
+    listen = gateway_ssh.SshTransport._listen
+
+    async def late(self):
+        await asyncio.sleep(0.5)
+        await listen(self)
+
+    monkeypatch.setattr(gateway_ssh.SshTransport, "_listen", late)
+    with pytest.raises(AssistantError, match="stopped: Something broke"):
+        assistant().turn(FEATURE, "x")
+
+
+def test_a_far_side_that_never_answers_says_so(monkeypatch):
+    """The SDK gives up on its own first message, and closes. Its wait is a minute, so it is played here."""
+    monkeypatch.setattr(gateway_ssh, "CLOSE_GRACE", 0.5)
+    deaf = (sys.executable, "-c", "import time; time.sleep(60)")
+    connection = Ssh("the build box", "box", ssh=deaf).connect(Assistant().options("x", Recorder([TOOL])), 300)
+
+    async def give_up():
+        transport = connection.client._custom_transport
+        await transport.connect()
+        await transport.close()
+        return await connection.why()
+
+    assert "Claude Code on the build box did not answer" in str(asyncio.run(give_up()))
+
+
+@posix
+def test_a_profile_that_ends_without_a_newline(far):
+    for profile in (".profile", ".bash_profile", ".zprofile"):
+        with (far / profile).open("a", encoding="utf-8") as fh:
+            fh.write("printf Welcome\n")
+    runner = Ssh("the build box", "me@box", claude=PROGRAM, ssh=STAND_IN)
+    assert runner.probe()[1] == "0.0.0 (stand-in)"
+    assert Assistant(runner, timeout=10).turn(FEATURE, "x").calls
+
+
 def test_no_ssh_here():
     with pytest.raises(AssistantError, match="no ssh program") as caught:
         Assistant(Ssh("the build box", "box", claude=PROGRAM, ssh=("no-such-ssh",))).turn(FEATURE, "x")
@@ -284,7 +333,8 @@ def test_no_ssh_here():
 @pytest.fixture
 def sshd(tmp_path):
     """A real sshd for this account, on this computer only: the command line that reaches it."""
-    server, keygen = shutil.which("sshd") or shutil.which("sshd", path="/usr/sbin:/usr/local/sbin"), shutil.which("ssh-keygen")
+    server = shutil.which("sshd") or shutil.which("sshd", path="/usr/sbin:/usr/local/sbin")
+    keygen = shutil.which("ssh-keygen")
     if os.name == "nt" or not (server and keygen and shutil.which("ssh")):
         if os.environ.get("SZUI_REQUIRE_SSHD"):
             pytest.fail("SZUI_REQUIRE_SSHD is set but there is no sshd here")
@@ -363,6 +413,21 @@ def test_a_dropped_connection_ends_the_far_program(sshd, tmp_path, monkeypatch):
     with pytest.raises(AssistantError, match="connection to the build box was lost"):
         over(sshd, program).turn(FEATURE, "x")
     assert wait_for(lambda: not alive(int(pid.read_text(encoding="utf-8"))))
+
+
+def test_the_persons_own_connections_are_left_alone(sshd, tmp_path):
+    """With ControlMaster in their SSH config, ours would become the one their terminals share, and end with us."""
+    with tempfile.TemporaryDirectory() as short:  # a socket's path has to be short
+        socket_path = Path(short) / "s"
+        config = tmp_path / "ssh_config"
+        config.write_text(f"ControlMaster auto\nControlPath {socket_path}\nControlPersist 30\n", encoding="utf-8")
+        client = tuple(str(config) if part == "none" else part for part in sshd)
+        try:
+            assert over(client, far_program(tmp_path)).turn(FEATURE, "x").calls
+            assert not socket_path.exists()
+        finally:
+            if socket_path.exists():
+                subprocess.run([*client, "-O", "exit", "127.0.0.1"], check=False, capture_output=True)
 
 
 def test_a_refused_key_over_a_real_connection(sshd, tmp_path):

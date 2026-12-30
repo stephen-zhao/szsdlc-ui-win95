@@ -26,9 +26,11 @@ from claude_agent_sdk import ClaudeSDKClient, Transport
 from .contract import AssistantError
 from .runners import Connection
 
-#: No prompts, no forwarding of any kind, and a dead connection is noticed in under a minute.
+#: No prompts, no forwarding of any kind, and a dead connection is noticed in under a minute. Never a shared
+#: connection (ControlMaster), since the person's own terminals would then end with ours.
 OPTIONS = ("-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15",
-           "-o", "ServerAliveCountMax=3", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none")
+           "-o", "ServerAliveCountMax=3", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none",
+           "-o", "ControlPath=none")
 NO_CLAUDE, NO_DIRECTORY = 97, 98
 #: A message is one line. The longest is an answer that quotes a whole draft back.
 LONGEST_LINE = 64 * 1024 * 1024
@@ -37,7 +39,9 @@ CLOSE_GRACE = 5
 
 # Runs on the far computer: program, directory and time limit first, then claude's own arguments.
 # No single quotes in either script: they are quoted once more for each shell on the way.
+# The echo ends whatever line a profile left open, so that ours start on their own.
 FIND = """
+echo
 trap : TERM
 unset CLAUDECODE
 PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin"; export PATH
@@ -108,6 +112,8 @@ class SshTransport(Transport):
         #: Whether anything came back, so a connection that was lost can be told from one never made.
         self.answered = False
         self.missing = False
+        #: Whether it had to be ended, since it did not end by itself once it was closed.
+        self.cut = False
         self._process: asyncio.subprocess.Process | None = None
         self._said = b""
         self._listening: asyncio.Task | None = None
@@ -142,12 +148,15 @@ class SshTransport(Transport):
         if code:
             raise ConnectionError(f"ended with {code}")
 
+    async def _ending(self) -> None:
+        """Give it time to end, and what it said last to arrive, which can be after it has ended."""
+        ended = asyncio.ensure_future(self._process.wait())
+        await asyncio.wait({ended, self._listening}, timeout=CLOSE_GRACE)
+        ended.cancel()
+
     async def outcome(self) -> tuple[int | None, str]:
         """How it ended, None while it has not, and what was said on the side."""
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(CLOSE_GRACE):
-                await self._process.wait()
-                await asyncio.shield(self._listening)
+        await self._ending()
         return self._process.returncode, self._said.decode(errors="replace")
 
     async def end_input(self) -> None:
@@ -159,14 +168,14 @@ class SshTransport(Transport):
             return
         await self.end_input()
         try:
-            async with asyncio.timeout(CLOSE_GRACE):
-                await self._process.wait()
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                self._process.kill()
-            await self._process.wait()
+            await self._ending()
         finally:
-            self._listening.cancel()
+            if self._process.returncode is None:
+                self.cut = True
+                with contextlib.suppress(ProcessLookupError):
+                    self._process.kill()
+                await self._process.wait()
+            self._listening.cancel()  # only when something else still holds its stderr
 
     def is_ready(self) -> bool:
         return self._process is not None and self._process.returncode is None
@@ -202,6 +211,9 @@ class Ssh:
         async def why() -> AssistantError | None:
             if transport.missing:
                 return no_ssh()
+            if transport.cut:
+                return AssistantError(f"Claude Code on {self.name} did not answer.",
+                                      "Connect to it with ssh and run claude there, to see whether it starts.")
             code, said = await transport.outcome()
             return self.explain(code, said, transport.answered)
 
@@ -219,7 +231,7 @@ class Ssh:
             raise AssistantError(f"{self.name} did not answer within 90 seconds.") from err
         found = {key: line.removeprefix(key).strip() for line in ended.stdout.splitlines()
                  for key in (SYSTEM, VERSION) if line.startswith(key)}
-        if ended.returncode or VERSION not in found:
+        if ended.returncode or not {SYSTEM, VERSION} <= set(found):
             raise self.explain(ended.returncode, ended.stderr, False) or AssistantError(
                 f"{self.name} answered, but not as a shell would.",
                 "The account there needs sh, bash, zsh or fish as its shell.")
@@ -247,7 +259,8 @@ class Ssh:
             return AssistantError(f"The connection to {name} was lost.", "Try again.")
         for pattern, what, fix in (
             (r"IDENTIFICATION HAS CHANGED",
-             f"{name} has a different SSH host key than before, so it may not be the same computer.", "Find out why it changed before you connect to it again."),
+             f"{name} has a different SSH host key than before, so it may not be the same computer.",
+             "Find out why it changed before you connect to it again."),
             (r"Host key verification failed", f"{name}'s SSH host key is not known here.",
              f"{by_hand}, and accept its key if it is the right one."),
             (r"Permission denied|Too many authentication failures", f"{name} did not accept an SSH key.",

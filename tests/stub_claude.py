@@ -88,7 +88,9 @@ def turn(resumed: bool) -> None:
 
 
 def talk(text: str, is_error: bool = False) -> None:
-    send({"type": "assistant", "session_id": SESSION,
+    # Claude Code marks the message that says it has no login; what it says is no sign of that.
+    marked = {"error": "authentication_failed"} if is_error and text.startswith("Not logged in") else {}
+    send({"type": "assistant", "session_id": SESSION, **marked,
           "message": {"role": "assistant", "model": "stub", "content": [{"type": "text", "text": text}]}})
     send({"type": "result", "subtype": "success", "duration_ms": 1, "duration_api_ms": 0, "is_error": is_error,
           "num_turns": 1, "session_id": SESSION, "result": text})

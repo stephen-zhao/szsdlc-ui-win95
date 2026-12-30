@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import re
 import threading
 from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
@@ -34,8 +33,9 @@ RECORDED = "Recorded. A person will review this proposal before anything changes
 CANCEL_POLL = 0.1
 CANCEL_GRACE = 2
 CANCELLED = "The turn was cancelled."
-#: How Claude Code says that it has no login it can use.
-NOT_LOGGED_IN = re.compile(r"not logged in|/login|invalid api key|oauth token|authentication", re.IGNORECASE)
+#: How Claude Code marks a message that says it has no login it can use. What the message says is no sign of
+#: it: an agent may well be writing about logging in.
+NOT_LOGGED_IN = "authentication_failed"
 
 
 def validation_errors(schema: dict[str, Any], value: Any) -> list[str]:
@@ -122,6 +122,7 @@ class Assistant:
         connection = self.runner.connect(options, self.timeout)
         client = connection.client
         texts: list[str] = []
+        logged_in = True
         result: Any = None
         watch: asyncio.Task | None = None
         try:
@@ -133,6 +134,7 @@ class Assistant:
                 async for msg in client.receive_response():
                     if isinstance(msg, AssistantMessage):
                         texts += [b.text for b in msg.content if isinstance(b, TextBlock)]
+                        logged_in = logged_in and msg.error != NOT_LOGGED_IN
                     elif isinstance(msg, ResultMessage):
                         result = msg
         except AssistantError:
@@ -165,7 +167,7 @@ class Assistant:
             # Nothing was said, so what went wrong is all there is to say.
             texts = [*(result.errors or []), result.result or ""]
         text = "\n\n".join(t for t in texts if t.strip())
-        fix = self.runner.login_fix if result.is_error and NOT_LOGGED_IN.search(text) else ""
+        fix = self.runner.login_fix if result.is_error and not logged_in else ""
         return Turn(session=result.session_id, text=text, calls=recorder.calls, is_error=bool(result.is_error), fix=fix)
 
     def turn(self, feature: Feature, message: str, session: str | None = None,

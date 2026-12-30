@@ -236,7 +236,8 @@ is enough.
 
    Accept its host key the first time. If it asks for a password, set up a key
    (`ssh-keygen`, then `ssh-copy-id buildbox`). A key with a passphrase has to
-   be in your SSH agent (`ssh-add`), since the viewer cannot ask for it.
+   be in your SSH agent (`ssh-add`), since the viewer cannot ask for it. The
+   viewer always makes its own connection, never one shared by `ControlMaster`.
 2. **Log in to Claude Code there, in that same SSH session:** run `claude`,
    then `/login`, and open the link it shows in any browser. On a Mac, do this
    even if you use Claude Code at its own screen: that login is in the
