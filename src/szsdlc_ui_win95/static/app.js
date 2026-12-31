@@ -1113,9 +1113,10 @@
         return;
       }
       if (body.who) store.set('who', body.who);
-      w.close();
       const notes = out.result.notes || [];
-      await reloadProject(pid, [said(out.result), ...notes].join('; '), out.entity);
+      // Closed once the page shows the item as it is now: a step taken from the
+      // old page would be refused, as if somebody else had changed the item.
+      try { await reloadProject(pid, [said(out.result), ...notes].join('; '), out.entity); } finally { w.close(); }
       // Every verdict is in and it has not moved: szsdlc says what is in the way.
       const { review } = out.entity;
       if (op.startsWith('review/') && notes.length && review?.open && review.reviewers.length && review.reviewers.every((r) => r.verdict)) {

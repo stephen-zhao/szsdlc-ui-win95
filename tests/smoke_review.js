@@ -7,6 +7,11 @@ const { chromium } = require('playwright');
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1366, height: 860 } });
   const errors = [];
+  // Slow reads, as on a busy computer: a dialog may close only once the page is current.
+  await page.route('**/api/p/**', async (route) => {
+    if (route.request().method() === 'GET') await new Promise((done) => { setTimeout(done, 600); });
+    await route.continue();
+  });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript(() => { try { localStorage.setItem('szv:welcome', '0'); } catch { /* ignore */ } });
   const W = '.window.active', D = '.window.dialog';
