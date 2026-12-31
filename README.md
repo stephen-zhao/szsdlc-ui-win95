@@ -139,6 +139,12 @@ of the project on screen, Shut down names every one, and leaving the page asks
 first. Switching project says when it hides a draft, and the project switcher
 marks the projects that hold one.
 
+A field or a tag being typed on an item's page **stays there** while the page is
+drawn again, by another edit, a refresh, or a save that was refused, and when
+its window goes to another item and back. If the field was changed elsewhere
+meanwhile, the page says to what: OK saves yours over it, Cancel takes theirs.
+If the field or the item is gone, the page shows the text, to copy or discard.
+
 **Refresh** (View → Refresh, F5, or the taskbar's project menu) takes the sdlc
 backend's latest, through szsdlc's own `refresh`. It sends nothing
 and merges nothing, and every open window redraws in place. A project kept in a
