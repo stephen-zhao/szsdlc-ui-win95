@@ -117,9 +117,12 @@ class _Conversation:
 class AssistService:
     """Has things drafted by an injected `Assistant`, and applies what a person reviewed."""
 
-    def __init__(self, viewer: ViewerService, assistant: Assistant | None = None, features: Iterable[Feature] = ()):
+    def __init__(self, viewer: ViewerService, assistant: Assistant | None = None, features: Iterable[Feature] = (),
+                 turn_on: str = "Restart it with --agent."):
         self.viewer = viewer
         self.assistant = assistant
+        #: How a person turns agentic actions on, where they are off.
+        self.turn_on = turn_on
         self.features = {f.name: f for f in features}
         self._sessions: OrderedDict[str, _Conversation] = OrderedDict()
         self._lock = threading.Lock()
@@ -196,8 +199,8 @@ class AssistService:
         self.viewer.ensure_can_edit()
         assistant = self.assistant
         if assistant is None:
-            raise Forbidden("Agentic actions are not configured", "This viewer was started without an agent.",
-                            fix="Restart it with --agent.")
+            raise Forbidden("Agentic actions are not configured", "This viewer has no agent to use.",
+                            fix=self.turn_on)
         return assistant
 
     def _feature(self, name: str) -> Feature:

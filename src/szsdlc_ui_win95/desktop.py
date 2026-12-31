@@ -13,7 +13,8 @@ Its files live in one per-user folder (`data_dir`):
   once it is listening.
 - `viewer.log`: what a console would have shown.
 - `agents.toml`: where agentic actions (✦) run, in the form `--agent-config`
-  takes. They are off without it.
+  takes. They are off without it (`agent_setup.py`).
+- `agent-check.txt`: what the last check of them said.
 - `told.txt`: the last version mismatch the tray told of (`tray.py`).
 """
 
@@ -34,7 +35,7 @@ from pathlib import Path
 import szsdlc
 
 from . import __version__
-from .agent import AgentError, connect
+from .agent_setup import TURN_ON, AgentSetup
 from .registry import Registry
 from .server import Server, make_server
 from .tray import Tray
@@ -166,9 +167,9 @@ def wait_for(check, timeout: float):
 def listen(registry: Registry) -> Server:
     """A server on the usual port, or on any free one when that is taken."""
     try:
-        return make_server(registry, port=PORT, can_quit=True)
+        return make_server(registry, port=PORT, can_quit=True, turn_on=TURN_ON)
     except OSError:
-        return make_server(registry, port=0, can_quit=True)
+        return make_server(registry, port=0, can_quit=True, turn_on=TURN_ON)
 
 
 def show_running(folder: Path, browser: bool) -> int:
@@ -205,21 +206,6 @@ def quit_running(folder: Path, lock: Lock) -> int:
     return 1
 
 
-def agents_file(folder: Path) -> Path:
-    return folder / "agents.toml"
-
-
-def turn_on_agents(folder: Path, server: Server) -> None:
-    """Turn agentic actions on as `agents.toml` says. What is wrong with it goes to the log, and they stay off."""
-    path = agents_file(folder)
-    if not path.is_file():
-        return
-    try:
-        server.assist.use(connect(config=str(path)))
-    except AgentError as err:
-        print(f"{APP}: agentic actions are off: {err}", file=sys.stderr)
-
-
 def serve(folder: Path, browser: bool) -> int:
     """Serve until something quits this copy."""
     registry = Registry()
@@ -235,9 +221,11 @@ def serve(folder: Path, browser: bool) -> int:
               f"{len(registry.projects)} project(s) at {here.url}")
         if browser:
             webbrowser.open(here.url)
+        agents = AgentSetup(folder, server.assist)
+        tray = Tray(here.url, server.stop, folder / "told.txt", agents)
         # After the page is up: loading what they need takes a second.
-        threading.Thread(target=turn_on_agents, args=(folder, server), name="agents", daemon=True).start()
-        Tray(here.url, server.stop, folder / "told.txt").run(thread)
+        threading.Thread(target=agents.start, name="agents", daemon=True).start()
+        tray.run(thread)
         thread.join()  # no tray, or it went away first
     except KeyboardInterrupt:
         pass

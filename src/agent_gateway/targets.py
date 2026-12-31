@@ -40,13 +40,17 @@ class ConfigError(Exception):
     """The targets cannot be used as written; the message says where and why."""
 
 
+class NoTarget(ConfigError):
+    """No target is listed at all."""
+
+
 class Gateway:
     """Runs a feature's turns on the target configured for it."""
 
     def __init__(self, targets: Mapping[str, Runner], default: str | None = None,
                  features: Mapping[str, str] | None = None, **limits: Any):
         if not targets:
-            raise ConfigError("there is no target: add a [targets.NAME] table")
+            raise NoTarget("there is no target: add a [targets.NAME] table")
         self.targets = dict(targets)
         self.default = default or next(iter(self.targets))
         self.features = dict(features or {})
@@ -71,7 +75,7 @@ class Gateway:
 def load(path: Path) -> Gateway:
     """The gateway a config file describes, or `ConfigError`. Nothing is connected to."""
     try:
-        config = tomllib.loads(path.read_text(encoding="utf-8"))
+        config = tomllib.loads(path.read_text(encoding="utf-8-sig"))  # Notepad may put a mark in front
     except (OSError, UnicodeDecodeError) as err:
         raise ConfigError(f"cannot be read: {getattr(err, 'strerror', None) or err}") from err
     except tomllib.TOMLDecodeError as err:

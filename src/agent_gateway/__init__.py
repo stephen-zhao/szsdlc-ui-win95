@@ -21,7 +21,7 @@ from .assistant import Assistant
 from .checks import check
 from .contract import AssistantError, Call, Feature, ProposalTool, Turn
 from .runners import Local
-from .targets import ConfigError, Gateway, load
+from .targets import ConfigError, Gateway, NoTarget, load
 
-__all__ = ["Assistant", "AssistantError", "Call", "ConfigError", "Feature", "Gateway", "Local", "ProposalTool", "Turn",
-           "check", "load"]
+__all__ = ["Assistant", "AssistantError", "Call", "ConfigError", "Feature", "Gateway", "Local", "NoTarget",
+           "ProposalTool", "Turn", "check", "load"]

@@ -22,7 +22,8 @@ import urllib.request
 from pathlib import Path
 
 import szsdlc_ui_win95
-from szsdlc_ui_win95.desktop import Instance, agents_file, data_dir, wait_for
+from szsdlc_ui_win95.agent_setup import settings_file
+from szsdlc_ui_win95.desktop import Instance, data_dir, wait_for
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from stub_program import make_program  # noqa: E402
@@ -135,7 +136,7 @@ def drafts(app: Installed, pid: str, work: Path) -> None:
 
     (work / "stand-in").mkdir()
     program = make_program(work / "stand-in")
-    agents_file(data_dir()).write_text(f"[targets.'the stand-in']\nkind = 'local'\nclaude = '{program}'\n", encoding="utf-8")
+    settings_file(data_dir()).write_text(f"[targets.'the stand-in']\nkind = 'local'\nclaude = '{program}'\n", encoding="utf-8")
     process, running = app.start()
     check(wait_for(lambda: ask(running, "api/meta")["agentic"], 60), "agentic actions are on")
     ref = ask(running, f"api/p/{pid}/capture", {"text": "drafted by the smoke test"})["result"]["id"]
@@ -143,6 +144,16 @@ def drafts(app: Installed, pid: str, work: Path) -> None:
         out = ask(running, f"api/p/{pid}/entities/{ref}/assist/refine", {"note": "!slow"})
     check(out["draft"]["items"], "an agent drafts in the installed app")
     check(not watch.opened, f"with no console window ({', '.join(watch.opened.values()) or 'none'})")
+    run(app.program, "--quit", timeout=60)
+    check(ended(process), "and it quits")
+
+    right = settings_file(data_dir()).read_text(encoding="utf-8")
+    settings_file(data_dir()).write_text("[targets.box]\nkind = 'ssh'\n", encoding="utf-8")
+    process, running = app.start()
+    log = data_dir() / "viewer.log"
+    check(wait_for(lambda: "needs a host" in log.read_text(encoding="utf-8"), 60), "a wrong file is said in the log")
+    check(not ask(running, "api/meta")["agentic"], "and the viewer runs without agentic actions")
+    settings_file(data_dir()).write_text(right, encoding="utf-8")
     run(app.program, "--quit", timeout=60)
     check(ended(process), "and it quits")
 
@@ -179,7 +190,13 @@ def smoke(setup: Path, work: Path) -> None:
     run(app.program, "--no-browser", timeout=60)
     check(process.poll() is None, "a second launch leaves the first running")
 
+    step("agentic actions")
+    run(app.program, "--quit", timeout=60)
+    check(ended(process), "it quits")
+    drafts(app, pid, work)
+
     step("upgrade over the running copy")
+    process, _ = app.start()
     stale = app.folder / "_internal" / "from-the-old-version.txt"
     stale.write_text("x", encoding="utf-8")
     run(setup, *SILENT, f"/LOG={work / 'upgrade.log'}")
@@ -187,12 +204,10 @@ def smoke(setup: Path, work: Path) -> None:
     check(app.program.is_file() and not stale.exists(), "the program was replaced, with nothing left of the old one")
 
     step("quit")
-    process, _ = app.start()
+    process, running = app.start()
+    check(wait_for(lambda: ask(running, "api/meta")["agentic"], 60), "agentic actions are on, as before the upgrade")
     run(app.program, "--quit", timeout=60)
     check(ended(process) and process.returncode == 0, "it quits when asked")
-
-    step("agentic actions")
-    drafts(app, pid, work)
 
     step("uninstall while it runs")
     process, _ = app.start()
@@ -201,7 +216,8 @@ def smoke(setup: Path, work: Path) -> None:
     check(wait_for(lambda: not app.folder.exists(), 60), "the program is gone")
     check(ended(process), "the running copy was stopped")
     check(not app.shortcut.exists(), "the Start menu entry is gone")
-    check((data_dir() / "viewer.log").is_file() and agents_file(data_dir()).is_file() and bare.is_dir(), "the person's own files are still there")
+    kept = (data_dir() / "viewer.log", settings_file(data_dir()), bare)
+    check(all(path.exists() for path in kept), "the person's own files are still there")
 
 
 def main() -> None:

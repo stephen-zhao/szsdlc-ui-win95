@@ -73,17 +73,17 @@ def meta() -> dict:
 def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8095, *,
                 allow_open: bool = True, read_only: bool = False, verbose: bool = False,
                 assistant: Assistant | None = None, features: Iterable[Feature] = FEATURES,
-                can_quit: bool = False) -> Server:
+                can_quit: bool = False, turn_on: str = "Restart it with --agent.") -> Server:
     """A configured server, not yet serving. Port 0 picks a free port.
 
     Without an `assistant`, no agentic action until the server's `assist` is
-    given one to `use`. `can_quit` adds `POST /api/quit`,
+    given one to `use`; `turn_on` tells a person how. `can_quit` adds `POST /api/quit`,
     for a launcher with no console to stop it from.
     """
     token = secrets.token_urlsafe(24)
     service = ViewerService(registry, allow_open=allow_open, read_only=read_only)
     server: Server
-    assist = AssistService(service, assistant, features)
+    assist = AssistService(service, assistant, features, turn_on)
     app = create_app(service, assist, token=token,
                      allowed_hosts=frozenset({"127.0.0.1", "localhost", "::1", host}),
                      on_quit=(lambda: server.stop()) if can_quit else None)

@@ -13,6 +13,7 @@ import pytest
 from conftest import szsdlc
 from test_server import call
 from szsdlc_ui_win95 import desktop
+from szsdlc_ui_win95.agent_setup import settings_file
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import make_server
 
@@ -148,7 +149,7 @@ def meta(found) -> dict:
 def test_agentic_actions_are_on_when_its_file_says_where(folder, claude, request):
     pytest.importorskip("claude_agent_sdk")
     program, _ = claude
-    desktop.agents_file(folder).write_text(f"[targets.'a test computer']\nkind = 'local'\nclaude = '{program}'\n",
+    settings_file(folder).write_text(f"[targets.'a test computer']\nkind = 'local'\nclaude = '{program}'\n",
                                            encoding="utf-8")
     found, _, _ = request.getfixturevalue("running")
     assert desktop.wait_for(lambda: meta(found)["agentic"], 20)
@@ -158,11 +159,17 @@ def test_agentic_actions_are_on_when_its_file_says_where(folder, claude, request
 def test_without_that_file_they_are_off(running):
     found, _, _ = running
     assert meta(found)["agentic"] is False
+    draft = desktop.urllib.request.Request(f"{found.url}api/p/x/assist/s/reply", data=b'{"message": "x"}', headers={
+        "X-Viewer-Token": found.token, "Content-Type": "application/json"})
+    with pytest.raises(desktop.urllib.error.HTTPError) as refused:
+        desktop._local.open(draft, timeout=10)
+    said = refused.value.read().decode()
+    assert refused.value.code == 403 and "icon beside the clock" in said and "--agent" not in said
 
 
 def test_a_wrong_file_leaves_them_off_and_the_viewer_running(folder, request, capfd):
     pytest.importorskip("claude_agent_sdk")
-    desktop.agents_file(folder).write_text("[targets.box]\nkind = 'ssh'\n", encoding="utf-8")
+    settings_file(folder).write_text("[targets.box]\nkind = 'ssh'\n", encoding="utf-8")
     found, _, _ = request.getfixturevalue("running")
     said: list[str] = []
     assert desktop.wait_for(lambda: said.append(capfd.readouterr().err) or "needs a host" in "".join(said), 20)

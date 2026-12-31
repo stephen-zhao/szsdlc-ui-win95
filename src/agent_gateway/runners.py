@@ -82,10 +82,10 @@ class Local:
         transport = ProcessTransport([self.program(), *claude_arguments(options)], self.directory, env)
 
         async def why() -> AssistantError | None:
+            if not transport.started and self.directory and not os.path.isdir(self.directory):
+                return AssistantError(f"The directory set for {self.name} is not there.",
+                                      "Change it in the agent config.")
             if transport.missing:
-                if self.directory and not os.path.isdir(self.directory):
-                    return AssistantError(f"The directory set for {self.name} is not there.",
-                                          "Change it in the agent config.")
                 return self._missing()
             if not transport.started:
                 return AssistantError(f"Claude Code on {self.name} could not be started.",
