@@ -18,7 +18,7 @@ dynamic = ["version"]
 dependencies = [
     "fastapi>=0.165.0",
     "uvicorn>=0.54.0",
-    "zhaostephen-szsdlc>=0.2.29",
+    "zhaostephen-szsdlc>=0.2.44",
 ]
 
 [project.optional-dependencies]
@@ -46,11 +46,6 @@ dev = [
 installer = [
     "pyinstaller>=6.22",
 ]
-
-# TEMPORARY, not to be merged: steps with phases are not in a release of szsdlc
-# yet (szsdlc#68). Replaced by a higher minimum version above once they are.
-[tool.uv.sources]
-zhaostephen-szsdlc = { git = "https://github.com/stephen-zhao/szsdlc", branch = "claude/cool-rubin-rv4wzf-wi-0134" }
 
 [project.scripts]
 szsdlc-ui-win95 = "szsdlc_ui_win95.cli:main"
