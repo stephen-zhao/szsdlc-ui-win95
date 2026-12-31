@@ -62,18 +62,12 @@ jobs:
       - name: Run the desktop app's tests
         run: uv run --extra windows pytest tests/test_desktop.py tests/test_tray.py tests/test_installer.py -rs
 
-      # One-off, for this pull request's screenshots: removed again before review.
-      - name: Picture the tray's menu
-        if: always()
-        timeout-minutes: 2
-        run: uv run --extra windows python windows/menu_picture.py
-
       # --agent, here and over SSH, with stand-ins for claude and ssh. distlib makes the stand-in a program.
       - name: Run the agent gateway's tests
         shell: bash
         run: >-
           uv run --extra windows --extra agent --with distlib
-          pytest tests/test_agent.py tests/test_agent_gateway_*.py -rs
+          pytest tests/test_agent.py tests/test_agent_setup.py tests/test_agent_gateway_*.py -rs
 
   installer:
     name: setup program

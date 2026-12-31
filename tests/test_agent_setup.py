@@ -128,6 +128,19 @@ def test_one_that_fails_changes_nothing(app, claude, tmp_path):
     assert app.ready == 1
 
 
+def test_one_that_runs_and_fails_changes_nothing_either(app, claude, monkeypatch):
+    app.lists(claude[0])
+    monkeypatch.setenv("STUB_FAIL", "Not logged in")
+    said = app.check()
+    assert "ok    Claude Code found" in said and "FAIL  Not logged in" in said and "/login" in said
+    assert said.endswith("Agentic actions stay off.\n") and not app.assist.available and app.ready == 0
+    monkeypatch.delenv("STUB_FAIL")
+    app.check()
+    was = app.assist.assistant
+    monkeypatch.setenv("STUB_FAIL", "Not logged in")
+    assert app.check().endswith("stay on, as they were.\n") and app.assist.assistant is was and app.ready == 1
+
+
 @pytest.mark.parametrize("off", [lambda file: file.unlink(), lambda file: file.write_text(TEMPLATE, encoding="utf-8")])
 def test_a_file_that_lists_nothing_turns_them_off(app, claude, off):
     app.lists(claude[0])
