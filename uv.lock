@@ -1494,8 +1494,8 @@ wheels = [
 
 [[package]]
 name = "zhaostephen-szsdlc"
-version = "0.2.43"
-source = { git = "https://github.com/stephen-zhao/szsdlc?branch=claude%2Fcool-rubin-rv4wzf-wi-0136#11c9c667b5462240fc841b5327823a9c8dc02668" }
+version = "0.2.45"
+source = { git = "https://github.com/stephen-zhao/szsdlc?branch=claude%2Fcool-rubin-rv4wzf-wi-0136#f78dd1cf87f6e4cddbc9660d1be3aac7131ae7ab" }
 dependencies = [
     { name = "jinja2" },
     { name = "jsonschema" },
