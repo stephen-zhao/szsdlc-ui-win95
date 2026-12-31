@@ -133,6 +133,31 @@ const { chromium } = require('playwright');
     await page.unroute(`**/api/p/${first.id}/refresh`);
     await page.unroute(`**/api/p/${first.id}/capture`);
   });
+  await step('a character left half composed does not hold refreshes up', async () => {
+    let go; const gate = new Promise((r) => { go = r; });
+    await page.route('**/entities/WI-0002/tag', async (route) => { await gate; await route.continue(); });
+    for (const ref of ['WI-0001', 'WI-0002']) {  // the address may name WI-0002 already
+      await page.evaluate(([id, to]) => { location.hash = `#${id}--${to}`; }, [first.id, ref]);
+      await page.waitForSelector(`${W} .item-page[data-item="${ref}"] h2`);
+    }
+    await page.click(`${W} .item-page[data-item="WI-0002"] .chip.add`);
+    await page.fill('.tag-field', 'composed');
+    await page.keyboard.press('Enter');
+    const ime = await page.context().newCDPSession(page);
+    await ime.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+    go();  // the save draws the page again, which takes the field away mid-character
+    await page.waitForSelector(`${W} button[aria-label="Remove tag composed"]`);
+    await page.locator('.tag-field').press('Escape');
+    await page.route(`**/api/p/${first.id}/refresh`, async (route) => {
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: { ...(await r.json()), arrived: true } });
+    });
+    await switchTo(second);
+    await switchTo(first);
+    await page.waitForSelector(`${W} .statusbar:has-text("Updated: changes arrived")`);
+    await page.unroute(`**/api/p/${first.id}/refresh`);
+    await page.unroute('**/entities/WI-0002/tag');
+  });
   await step('a refine being filled in counts', async () => {
     const idea = (await (await fetch(`${base}api/p/${first.id}/entities`)).json()).find((r) => r.title === 'maybe a dark scheme');
     await page.evaluate(([p, id]) => { location.hash = `#${p}--${id}`; }, [first.id, idea.id]);

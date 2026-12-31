@@ -763,11 +763,18 @@
       same: !!held && trimmed(held.text) === now,
       changed: !!held && held.was !== now,
       forget() { host.typed.delete(key); },
-      // szsdlc took `value`. Anything typed since then is still not saved.
-      saved(value) {
-        const left = host.typed.get(key);
-        if (left && trimmed(left.text) === value) host.typed.delete(key);
-        else if (left) left.was = value;
+      // Saves `value` with `op`, one save at a time: the editor stays open until
+      // szsdlc answers, so Enter can come again before then.
+      async save(op, value, body) {
+        if (host.saving.has(key)) return;
+        host.saving.add(key);
+        try {
+          await edit(op, ref, body, { saved: () => {
+            const left = host.typed.get(key);
+            if (left && trimmed(left.text) === value) host.typed.delete(key);
+            else if (left) left.was = value;  // typed since then, and still not saved
+          } });
+        } finally { host.saving.delete(key); }
       },
     };
   }
@@ -1066,7 +1073,7 @@
       if (e.key === 'Enter' && asTag(field.value)) {
         e.preventDefault();
         const text = field.value.trim();
-        edit('tag', d.id, { expect: d.hash, tags: [asTag(text)] }, { saved: () => typed.saved(text) });
+        typed.save('tag', text, { expect: d.hash, tags: [asTag(text)] });
       }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); }
     });
@@ -1112,7 +1119,7 @@
       const save = () => {
         const x = trimmed(typedIn(input));
         if (x === '' || (v != null && x === typed.now)) return close();  // szsdlc has no "unset"; nothing changed
-        edit('set', d.id, { expect: d.hash, values: { [f.name]: x } }, { saved: () => typed.saved(x) });
+        typed.save('set', x, { expect: d.hash, values: { [f.name]: x } });
       };
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); save(); }
@@ -1871,6 +1878,7 @@
     w.explorer = true;
     w.tabFor = new Map();
     w.typed = new Map();  // text typed in its item pages and not saved (keepTyped)
+    w.saving = new Set();  // the ones of those being saved now
     // The key keeps its original name so a saved setting survives the rename.
     w.hideClosed = store.get('hideDone') === '1';
     let cur = null, selPath = null;
@@ -3106,12 +3114,15 @@
   // typing in the find field, a drag, or a date or an accented letter only half
   // typed, which no page can give back. It is applied as soon as that ends.
   let dragging = false;
-  let composing = false;
-  for (const [ev, on] of [['compositionstart', true], ['compositionend', false]]) document.addEventListener(ev, () => { composing = on; });
+  // The input a character is being composed in. Its end is never told when the
+  // input is taken off the page first, so it counts only while it has the focus.
+  let composing = null;
+  document.addEventListener('compositionstart', (e) => { composing = e.target; });
+  document.addEventListener('compositionend', () => { composing = null; });
   let pendingApply = null;
   function busy() {
     const at = document.activeElement;
-    return !!openMenuEl || dragging || composing || !!at?.validity?.badInput || !!at?.matches?.('.toolbar input[type="search"]');
+    return !!openMenuEl || dragging || (!!composing && composing === at) || !!at?.validity?.badInput || !!at?.matches?.('.toolbar input[type="search"]');
   }
   function whenIdle(fn) { if (busy()) pendingApply = fn; else { pendingApply = null; fn(); } }
   function flushPending() { if (pendingApply && !busy()) { const fn = pendingApply; pendingApply = null; fn(); } }

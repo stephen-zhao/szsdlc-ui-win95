@@ -136,6 +136,24 @@ const EDITORS = {
     same(await win.locator(tag.input).inputValue(), 'refused', 'the tag');
     await drafts(page, 1);
   }, { refusals: 1 });
+  for (const [what, ed] of Object.entries(EDITORS)) {
+    await run(`${what}: Enter twice saves once`, ed.ref, async (page, win) => {
+      let asked = 0, go; const gate = new Promise((r) => { go = r; });
+      await page.route(/\/entities\/[^/]+\/(set|tag)$/, async (route) => { asked += 1; await gate; await route.continue(); });
+      await win.locator(ed.open).click();
+      await win.locator(ed.input).fill('entered-twice');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(200);
+      go();
+      await win.locator(ed.input).waitFor({ state: 'detached' });
+      await page.waitForTimeout(300);
+      same(asked, 1, 'the number of saves');
+      if (await page.locator('.window.dialog').count()) throw new Error(`it says "${await page.locator('.window.dialog').innerText()}"`);
+      await win.locator('.item-page:has-text("entered-twice")').waitFor();
+      await drafts(page, 0);
+    });
+  }
   await run('changed elsewhere: says to what, and OK saves over it', field.ref, async (page, win) => {
     await type(win, field);
     setOutside('theirs');
