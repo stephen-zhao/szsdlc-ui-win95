@@ -1,5 +1,6 @@
 // Assigning, starting, finishing and reviewing an item (WI-0140), driven by tests/test_frontend.py.
 const fs = require('fs');
+const path = require('path');
 const { chromium } = require('playwright');
 
 (async () => {
@@ -57,6 +58,11 @@ const { chromium } = require('playwright');
     await press('Assignment', 'Let go…');
     if (!await page.isDisabled(`${D} button.default`)) throw new Error('no reason is asked');
     await field('Reason:').fill('on holiday');
+    // Changed elsewhere meanwhile: the reason stays, to send again.
+    const items = path.dirname(path.dirname(plan));
+    fs.appendFileSync(path.join(items, fs.readdirSync(items).find((f) => f.startsWith('WI-0004')), 'entity.md'), '\nChanged elsewhere.\n');
+    await ok('Let go'); await refusal('changed elsewhere'); await refusal('press Let go again');
+    if (await field('Reason:').inputValue() !== 'on holiday') throw new Error('the reason is gone');
     await ok('Let go'); await gone();
     await has('Assignment', '(nobody)');
     await press('Assignment', 'Assign…');
@@ -67,7 +73,11 @@ const { chromium } = require('playwright');
   });
   await step('the author may not review; another may', async () => {
     await open('WI-0005');
-    await has('Review', 'grace');
+    await has('Review', 'grace'); await has('Review', 'Worked on by'); await has('Review', 'ada');
+    await page.click('.item-page .pill.pick');
+    const offered = await page.$$eval('.menu [role="menuitem"]', (els) => els.map((e) => e.textContent.trim()));
+    if (offered.some((x) => x.includes('revising'))) throw new Error(`it offers a move that is always refused: ${offered.join(' | ')}`);
+    await page.keyboard.press('Escape');
     await press('Review', 'Review it…');
     await field('Who:').fill('ada');
     await ok('Start'); await refusal('somebody else reviews it');
@@ -87,7 +97,10 @@ const { chromium } = require('playwright');
     await has('Review', 'Approve'); await has('Review', 'acme/app#7 at 1a2b3c4');
     await verdict('lin', 'approve', null, () => page.waitForSelector(`${D}:has-text("stays in review"):has-text("plan.md")`));
     await page.click(`${D} button:has-text("OK")`); await gone();
-    await verdict('lin', 'request-changes');
+    await move('Ask for changes…');
+    if (await field('Verdict:').inputValue() !== 'request-changes') throw new Error('asking for changes is not chosen');
+    await field('Reviewer:').selectOption('lin');
+    await ok('Give verdict'); await gone();
     await has('Assignment', 'ada');
     fs.writeFileSync(plan, '- [x] plan\n');
     await open('WI-0005');

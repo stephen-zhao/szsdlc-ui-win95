@@ -66,6 +66,7 @@ def test_who_has_an_item_and_who_reviews_it(phased):
     assert held["assignment"]["who"] == "ada" and not held["assignment"]["stale"] and not held["review"]["open"]
     assert reviewed["assignment"]["who"] is None and reviewed["assignment"]["author"] == "ada"
     assert [(r["who"], r["phase"]) for r in reviewed["review"]["reviewers"]] == [("grace", "active")]
+    assert reviewed["review"]["workers"] == ["ada"]
     epic = p.entity("EPIC-0001")  # its workflow has no reviewers' step
     assert epic["review"] is None
 

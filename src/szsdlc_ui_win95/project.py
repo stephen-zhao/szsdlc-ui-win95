@@ -425,6 +425,8 @@ class Project:
         here = e.type.workflow.step_of(e.status)
         them, commits = sz_review.reviewers(e), sz_review.commits(e)
         return {"open": here in steps, "reviewers": [r.to_dict() for r in them],
+                # Who may not review it, by szsdlc's own record.
+                "workers": e.field(sz_assignee.WORKERS) or [],
                 "commits": [{"pr": pr, "at": sha} for pr, sha in commits.items()]}
 
     def documents(self, e) -> list[dict]:

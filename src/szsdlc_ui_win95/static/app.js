@@ -1016,10 +1016,8 @@
   // The workflow's own moves from here, each with its gate, then any other
   // declared status, which is a forced move and asks for a reason.
   // Those of the status itself, and of the step it leaves where they are checked there.
-  // Work its reviewers send back leaves their step unfinished.
   function gateHint(t, from, s) {
-    const sentBack = from && stepIn(t, from.step).holder === 'reviewers' && stepIn(t, s.step).holder === 'author';
-    const checked = [s, ...(from && from.step !== s.step && !s.abandoned && !sentBack ? [from.leaving] : [])];
+    const checked = [s, ...(from && from.step !== s.step && !s.abandoned ? [from.leaving] : [])];
     const files = [...new Set(checked.flatMap((x) => x.requires_artifact))];
     return [files.length ? `needs ${files.join(', ')}` : null,
       checked.some((x) => x.requires_tasks_complete) ? 'needs every task checked' : null].filter(Boolean).join('; ');
@@ -1045,8 +1043,12 @@
   }
   function statusMenu(d, t) {
     const states = new Map(t.workflow.statuses.map((s) => [s.name, s]));
-    const moves = (states.get(d.status)?.to || []).filter((n) => states.has(n) && n !== d.status);
-    return [{ head: moves.length ? 'Move to' : 'No moves from here' },
+    const all = (states.get(d.status)?.to || []).filter((n) => states.has(n) && n !== d.status);
+    // Reviewers send work back to its author with a verdict; szsdlc refuses a move there.
+    const sentBack = (n) => stepIn(t, states.get(d.status).step).holder === 'reviewers' && stepIn(t, states.get(n).step).holder === 'author';
+    const moves = all.filter((n) => !sentBack(n)), back = moves.length < all.length && d.review?.reviewers.length;
+    return [{ head: moves.length || back ? 'Move to' : 'No moves from here' },
+      back ? { label: 'Ask for changes…', title: 'A verdict sends it back to its author', action: () => giveVerdict(d, 'request-changes') } : null,
       ...moves.map((n) => {
         const from = states.get(d.status), to = states.get(n), hint = gateHint(t, from, to), [slot, why] = SLOT[slotNeeded(d, from, to)] || ['', null];
         const { says, asks } = moveIn(d, t, to);
@@ -1106,10 +1108,16 @@
       inputs().forEach((x) => { x.disabled = true; });
       let out;
       try { out = await hub.edit(pid, d.id, op, { expect: d.hash, ...body }); } catch (err) {
-        if (err.refusal?.class === 'stale_precondition') { w.close(); refusalBox(err, pid, d.id); return; }
+        let problem = String(err.message || err), { fix } = err;
+        // Changed elsewhere, as every heartbeat does: what was typed stays, to send again.
+        if (err.refusal?.class === 'stale_precondition' && await readAgain(pid, d)) {
+          problem = `${d.id} was changed elsewhere, so nothing was changed. The page now shows it as it is.`;
+          fix = `check it, then press ${okLabel} again`;
+        }
         inputs().forEach((x) => { x.disabled = false; });
-        msg.replaceChildren(icon('error'), h('span', null, String(err.message || err), err.fix ? h('span', { class: 'fix' }, ` Fix: ${err.fix}`) : null));
+        msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
         msg.hidden = false;
+        check();
         return;
       }
       if (body.who) store.set('who', body.who);
@@ -1131,6 +1139,14 @@
     form.querySelector('input, select, textarea')?.focus();
     return w;
   }
+  // Brings the page, and `d` itself, up to date. False when it could not be read.
+  async function readAgain(pid, d) {
+    try {
+      await reloadProject(pid, 'Reloaded');
+      const now = await CTX.get(pid).api.entity(d.id);
+      return !!now && !!Object.assign(d, now);
+    } catch { return false; }
+  }
   const isNow = (d, result) => `${d.id}: ${labelIn(S.types.get(d.type), result.status)}`;
   function assignItem(d, t, only) {
     const ways = only ? [only] : assignWays(d, t), first = ways[0].step;
@@ -1143,16 +1159,16 @@
       said: (r) => `${isNow(d, r)}, assigned to ${r.assignee}` });
   }
   function letGo(d) {
-    const holder = d.assignment.who, who = whoField(store.get('who') || holder);
-    const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: `Why it is taken from ${holder}` });
+    const holder = () => d.assignment.who, who = whoField(store.get('who') || holder());
+    const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: 'Why it is taken from its holder' });
     trackDraft({ el: why, name: `Reason for taking ${d.id}`, dirty: () => !!why.value.trim() });
-    const whyRow = formRow('Reason:', why), other = () => who.input.value.trim() !== holder;
+    const whyRow = formRow('Reason:', why), other = () => who.input.value.trim() !== holder();
     const send = () => {
       whyRow.hidden = !other();
       const name = who.input.value.trim(), reason = why.value.trim();
       return !name || (other() && !reason) ? null : { who: name, ...(other() ? { reason } : {}) };
     };
-    return shareDialog(d, { title: `Let go of ${d.id}`, okLabel: 'Let go', op: 'unassign', rows: [who.row, whyRow], send, said: () => `${d.id}: unassigned (was ${holder})` });
+    return shareDialog(d, { title: `Let go of ${d.id}`, okLabel: 'Let go', op: 'unassign', rows: [who.row, whyRow], send, said: () => `${d.id}: unassigned (was ${holder()})` });
   }
   function claimReview(d, step = null) {
     const who = whoField();
@@ -1164,9 +1180,9 @@
   // Pull requests with their commits, one to a line, starting with the known ones.
   const commitsField = (d) => h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'false', placeholder: 'owner/repo#7@1a2b3c4, one to a line' }, d.review.commits.map((c) => `${c.pr}@${c.at}`).join('\n'));
   const linesOf = (el) => el.value.split('\n').map((x) => x.trim()).filter(Boolean);
-  function giveVerdict(d) {
+  function giveVerdict(d, chosen = '') {
     const who = pickReviewer(d), at = commitsField(d);
-    const verdict = h('select', { class: 'field', id: uid() }, h('option', { value: '' }, '(choose)'), S.schema.verdicts.map((v) => h('option', { value: v }, humanize(v))));
+    const verdict = h('select', { class: 'field', id: uid() }, h('option', { value: '' }, '(choose)'), S.schema.verdicts.map((v) => h('option', { value: v, selected: v === chosen || null }, humanize(v))));
     return shareDialog(d, { title: `Verdict on ${d.id}`, okLabel: 'Give verdict', op: 'review/verdict',
       rows: [formRow('Reviewer:', who), formRow('Verdict:', verdict), formRow('Commits:', at)],
       send: () => (verdict.value && linesOf(at).length ? { who: who.value, verdict: verdict.value, at: linesOf(at) } : null), said: (r) => isNow(d, r) });
@@ -1200,6 +1216,7 @@
     const doing = { active: 'reviewing', queued: 'to look at it' };
     return h('fieldset', null, h('legend', null, 'Review'),
       h('dl', { class: 'kv' }, r.reviewers.length ? r.reviewers.map((x) => [h('dt', null, x.who), h('dd', null, x.verdict ? humanize(x.verdict) : doing[x.phase])]) : [h('dt', null, 'Reviewers'), h('dd', null, h('span', { class: 'muted' }, '(nobody)'))],
+        r.workers.length ? [h('dt', { title: 'They may not review it' }, 'Worked on by'), h('dd', null, r.workers.join(', '))] : null,
         r.commits.length ? [h('dt', null, 'Commits'), h('dd', null, r.commits.map((c) => h('div', { title: c.at }, `${c.pr} at ${c.at.slice(0, 7)}`)))] : null,
         at ? [h('dt', null, 'Takes'), h('dd', null, `${at.approvals} approval${at.approvals === 1 ? '' : 's'}, up to ${at.max_reviewers} at once`)] : null),
       actButtons(r.open ? ['Review it…', () => claimReview(d)] : null, r.open && r.reviewers.length ? ['Verdict…', () => giveVerdict(d)] : null,
