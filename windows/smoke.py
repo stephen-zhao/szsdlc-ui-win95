@@ -1,9 +1,10 @@
 """Put a built setup program through a person's life with it, on a real Windows.
 
-    uv run --no-sync python windows/smoke.py dist/szsdlc-ui-win95-setup-1.2.3.exe
+    uv run --no-sync --with distlib python windows/smoke.py dist/szsdlc-ui-win95-setup-1.2.3.exe
 
-Installs it, runs it against a project kept in a git repository, upgrades over
-the running copy, quits, and uninstalls while it runs. It installs for real,
+Installs it, runs it against a project kept in a git repository, has an agent
+(the tests' stand-in for Claude Code) draft in it, upgrades over the running
+copy, quits, and uninstalls while it runs. It installs for real,
 for the current user, so it is for CI or a throwaway machine: it refuses to
 start where the app is already installed.
 """
@@ -15,12 +16,16 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
 
 import szsdlc_ui_win95
-from szsdlc_ui_win95.desktop import Instance, data_dir, wait_for
+from szsdlc_ui_win95.desktop import Instance, agents_file, data_dir, wait_for
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from stub_program import make_program  # noqa: E402
 
 APP = "szsdlc-ui-win95"
 SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
@@ -82,12 +87,73 @@ def ask(running: Instance, path: str, body: dict | None = None):
         return json.loads(response.read())
 
 
+def console_windows() -> dict[int, str]:
+    """Every console window a person could see now, by its handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32, found = ctypes.WinDLL("user32"), {}
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(window, _):
+        name, title = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(wintypes.HWND(window), name, 256)
+        if user32.IsWindowVisible(wintypes.HWND(window)) and name.value in (
+                "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
+            user32.GetWindowTextW(wintypes.HWND(window), title, 256)
+            found[window] = title.value or "(no title)"
+        return True
+
+    user32.EnumWindows(look, 0)
+    return found
+
+
+class Watch:
+    """The console windows that opened while it was watching."""
+
+    def __enter__(self) -> Watch:
+        self.opened, self._before, self._done = {}, console_windows(), threading.Event()
+        self._thread = threading.Thread(target=self._look, daemon=True)
+        self._thread.start()
+        return self
+
+    def _look(self) -> None:
+        while not self._done.wait(0.05):
+            self.opened.update({w: t for w, t in console_windows().items() if w not in self._before})
+
+    def __exit__(self, *_) -> None:
+        self._done.set()
+        self._thread.join()
+
+
+def drafts(app: Installed, pid: str, work: Path) -> None:
+    """A turn in the installed app, against a stand-in for Claude Code on this computer."""
+    with Watch() as watch:  # or seeing none would mean nothing
+        subprocess.run([sys.executable, "-c", "import time; time.sleep(3)"], check=True,
+                       creationflags=subprocess.CREATE_NEW_CONSOLE)
+    check(watch.opened, "a console window is noticed when one opens")
+
+    (work / "stand-in").mkdir()
+    program = make_program(work / "stand-in")
+    agents_file(data_dir()).write_text(f"[targets.'the stand-in']\nkind = 'local'\nclaude = '{program}'\n", encoding="utf-8")
+    process, running = app.start()
+    check(wait_for(lambda: ask(running, "api/meta")["agentic"], 60), "agentic actions are on")
+    ref = ask(running, f"api/p/{pid}/capture", {"text": "drafted by the smoke test"})["result"]["id"]
+    with Watch() as watch:
+        out = ask(running, f"api/p/{pid}/entities/{ref}/assist/refine", {"note": "!slow"})
+    check(out["draft"]["items"], "an agent drafts in the installed app")
+    print(f"   console windows during the turn: {', '.join(watch.opened.values()) or 'none'}", flush=True)
+    run(app.program, "--quit", timeout=60)
+    check(ended(process), "and it quits")
+
+
 def ended(process: subprocess.Popen) -> bool:
     return wait_for(lambda: process.poll() is not None, 30)
 
 
 def smoke(setup: Path, work: Path) -> None:
     app = Installed()
+    print(f"   the setup program is {setup.stat().st_size / 1e6:.1f} MB", flush=True)
     check(not app.folder.exists() and not data_dir().exists(), "nothing of the app is here yet")
 
     step("a project kept in a git repository, recorded by szsdlc")
@@ -125,6 +191,9 @@ def smoke(setup: Path, work: Path) -> None:
     run(app.program, "--quit", timeout=60)
     check(ended(process) and process.returncode == 0, "it quits when asked")
 
+    step("agentic actions")
+    drafts(app, pid, work)
+
     step("uninstall while it runs")
     process, _ = app.start()
     run(app.folder / "unins000.exe", *SILENT, f"/LOG={work / 'uninstall.log'}")
@@ -132,7 +201,7 @@ def smoke(setup: Path, work: Path) -> None:
     check(wait_for(lambda: not app.folder.exists(), 60), "the program is gone")
     check(ended(process), "the running copy was stopped")
     check(not app.shortcut.exists(), "the Start menu entry is gone")
-    check((data_dir() / "viewer.log").is_file() and bare.is_dir(), "the person's own files are still there")
+    check((data_dir() / "viewer.log").is_file() and agents_file(data_dir()).is_file() and bare.is_dir(), "the person's own files are still there")
 
 
 def main() -> None:

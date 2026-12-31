@@ -76,14 +76,17 @@ def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8095, *
                 can_quit: bool = False) -> Server:
     """A configured server, not yet serving. Port 0 picks a free port.
 
-    Without an `assistant`, no agentic action. `can_quit` adds `POST /api/quit`,
+    Without an `assistant`, no agentic action until the server's `assist` is
+    given one to `use`. `can_quit` adds `POST /api/quit`,
     for a launcher with no console to stop it from.
     """
     token = secrets.token_urlsafe(24)
     service = ViewerService(registry, allow_open=allow_open, read_only=read_only)
     server: Server
-    app = create_app(service, AssistService(service, assistant, features), token=token,
+    assist = AssistService(service, assistant, features)
+    app = create_app(service, assist, token=token,
                      allowed_hosts=frozenset({"127.0.0.1", "localhost", "::1", host}),
                      on_quit=(lambda: server.stop()) if can_quit else None)
-    server = Server(app, host, port, token=token, verbose=verbose or bool(os.environ.get("SZUI_LOG")))
+    server = Server(app, host, port, token=token, verbose=verbose or bool(os.environ.get("SZUI_LOG")),
+                    assist=assist)
     return server

@@ -12,6 +12,8 @@ Its files live in one per-user folder (`data_dir`):
 - `instance.json`: where the running copy is (`url`, `token`, `pid`), written
   once it is listening.
 - `viewer.log`: what a console would have shown.
+- `agents.toml`: where agentic actions (✦) run, in the form `--agent-config`
+  takes. They are off without it.
 - `told.txt`: the last version mismatch the tray told of (`tray.py`).
 """
 
@@ -32,6 +34,7 @@ from pathlib import Path
 import szsdlc
 
 from . import __version__
+from .agent import AgentError, connect
 from .registry import Registry
 from .server import Server, make_server
 from .tray import Tray
@@ -202,6 +205,21 @@ def quit_running(folder: Path, lock: Lock) -> int:
     return 1
 
 
+def agents_file(folder: Path) -> Path:
+    return folder / "agents.toml"
+
+
+def turn_on_agents(folder: Path, server: Server) -> None:
+    """Turn agentic actions on as `agents.toml` says. What is wrong with it goes to the log, and they stay off."""
+    path = agents_file(folder)
+    if not path.is_file():
+        return
+    try:
+        server.assist.use(connect(config=str(path)))
+    except AgentError as err:
+        print(f"{APP}: agentic actions are off: {err}", file=sys.stderr)
+
+
 def serve(folder: Path, browser: bool) -> int:
     """Serve until something quits this copy."""
     registry = Registry()
@@ -217,6 +235,8 @@ def serve(folder: Path, browser: bool) -> int:
               f"{len(registry.projects)} project(s) at {here.url}")
         if browser:
             webbrowser.open(here.url)
+        # After the page is up: loading what they need takes a second.
+        threading.Thread(target=turn_on_agents, args=(folder, server), name="agents", daemon=True).start()
         Tray(here.url, server.stop, folder / "told.txt").run(thread)
         thread.join()  # no tray, or it went away first
     except KeyboardInterrupt:

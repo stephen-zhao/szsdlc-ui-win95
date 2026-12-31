@@ -428,3 +428,34 @@ def test_a_value_is_read_as_szsdlc_set_reads_it(spec, good, bad):
 
 def test_the_services_export_what_a_composition_root_needs():
     assert {"Assistant", "AssistService", "ProposalTool", "Turn", "Unavailable"} <= set(services.__all__)
+
+
+# -- another assistant while it runs ---------------------------------------------------
+def test_actions_can_be_turned_on_moved_and_off_in_a_running_viewer(project):
+    svc, first = service(project, drafted(item()))
+    second = Scripted(drafted(item(title="From the second"), session="s-2"))
+    second.where = lambda feature: "another computer"
+    svc.start("proj", "refine", "IDEA-0001")
+    svc.use(second)
+    assert svc.places() == {"refine": "another computer"}
+    with pytest.raises(NotFound):  # its session is on the first computer; the page then starts a new one
+        svc.reply("proj", "s-1", "Smaller")
+    out = svc.start("proj", "refine", "IDEA-0001", note="Smaller", draft={"items": [item(title="As I edited it")]})
+    assert out["session"] == "s-2" and "As I edited it" in second.asked[0]["message"] and len(first.asked) == 1
+    svc.use(None)
+    assert not svc.available and svc.places() == {}
+    with pytest.raises(Forbidden):
+        svc.start("proj", "refine", "IDEA-0001")
+
+
+def test_a_turn_under_way_ends_with_the_assistant_it_began_with(project):
+    svc, first = service(project)
+    second = Scripted()
+
+    def swapped(brief, message, session=None, cancel=None):
+        svc.use(second)
+        return drafted(item())
+    first.turn = swapped
+    assert svc.start("proj", "refine", "IDEA-0001")["draft"]["items"] and not second.asked
+    with pytest.raises(NotFound):
+        svc.reply("proj", "s-1", "Smaller")

@@ -1,6 +1,6 @@
 # The desktop app as one folder: Python, szsdlc and the viewer, with no console.
 #
-#   uv sync --no-dev --extra windows --group installer
+#   uv sync --no-dev --extra windows --extra agent --group installer
 #   uv run --no-sync pyinstaller --noconfirm windows/szsdlc-ui-win95.spec
 #
 # writes dist/szsdlc-ui-win95/, which windows/installer.iss wraps. `--no-dev`
@@ -21,7 +21,7 @@ from szsdlc_ui_win95 import __version__
 NAME = "szsdlc-ui-win95"
 root = Path(SPECPATH).parent
 
-carried = licences.distributions("zhaostephen-szsdlc-ui-win95", extras=("windows",))
+carried = licences.distributions("zhaostephen-szsdlc-ui-win95", extras=("windows", "agent"))
 carried["pyinstaller"] = metadata.distribution("pyinstaller")  # its bootloader is in the program
 
 version = None

@@ -1,8 +1,9 @@
-"""Wires the agent gateway into the viewer: part of the composition root, loaded only when an agent is asked for.
+"""Wires the agent gateway into the viewer: part of the composition root, for the command and the desktop app.
 
 The services define the assistant they need and the gateway knows nothing of the
-viewer, so this is where the two meet. It stays out of `server`, which the
-desktop app bundles without the `[agent]` extra.
+viewer, so this is where the two meet. The gateway and the Agent SDK are loaded
+only when an agent is asked for: a viewer without the `[agent]` extra has
+neither, and loading them takes a second.
 """
 
 from __future__ import annotations

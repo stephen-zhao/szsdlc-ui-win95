@@ -140,6 +140,35 @@ def test_a_taken_port_falls_back_to_a_free_one(monkeypatch):
         first.server_close()
 
 
+def meta(found) -> dict:
+    with desktop._local.open(f"{found.url}api/meta", timeout=10) as r:
+        return json.load(r)
+
+
+def test_agentic_actions_are_on_when_its_file_says_where(folder, claude, request):
+    pytest.importorskip("claude_agent_sdk")
+    program, _ = claude
+    desktop.agents_file(folder).write_text(f"[targets.'a test computer']\nkind = 'local'\nclaude = '{program}'\n",
+                                           encoding="utf-8")
+    found, _, _ = request.getfixturevalue("running")
+    assert desktop.wait_for(lambda: meta(found)["agentic"], 20)
+    assert meta(found)["agents"] == {"refine": "a test computer"}
+
+
+def test_without_that_file_they_are_off(running):
+    found, _, _ = running
+    assert meta(found)["agentic"] is False
+
+
+def test_a_wrong_file_leaves_them_off_and_the_viewer_running(folder, request, capfd):
+    pytest.importorskip("claude_agent_sdk")
+    desktop.agents_file(folder).write_text("[targets.box]\nkind = 'ssh'\n", encoding="utf-8")
+    found, _, _ = request.getfixturevalue("running")
+    said: list[str] = []
+    assert desktop.wait_for(lambda: said.append(capfd.readouterr().err) or "needs a host" in "".join(said), 20)
+    assert meta(found)["agentic"] is False
+
+
 def test_without_a_console_output_goes_to_the_log(folder, monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
