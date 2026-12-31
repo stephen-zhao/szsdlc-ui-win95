@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -76,6 +78,38 @@ def test_each_example_works_once_its_marks_are_gone(app, name, kind):
     app.setup.start()
     assert app.setup.state == f"On: {name}"
     assert type(app.assist.assistant.gateway.targets[name]).__name__ == kind
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Notepad is Windows' own")
+def test_notepad_opens_on_windows(tmp_path, monkeypatch):
+    started, real = [], subprocess.Popen
+    monkeypatch.setattr(agent_setup.subprocess, "Popen", lambda args: started.append(real(args)) or started[-1])
+    path = tmp_path / "a folder" / "agents.toml"
+    path.parent.mkdir()
+    path.write_text(TEMPLATE, encoding="utf-8")
+    agent_setup.show_text(path)
+    (notepad,) = started
+    try:
+        assert Path(notepad.args[0]).is_file() and notepad.args[1:] == [str(path)]
+        # It stays open, or hands the file to a Notepad of its own and ends well.
+        try:
+            assert notepad.wait(3) == 0
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        notepad.kill()
+
+
+def test_without_notepad_the_folder_opens(tmp_path, monkeypatch):
+    def gone(args):
+        raise FileNotFoundError(args[0])
+
+    opened = []
+    monkeypatch.setattr(agent_setup.sys, "platform", "win32")
+    monkeypatch.setattr(agent_setup.subprocess, "Popen", gone)
+    monkeypatch.setattr(agent_setup.os, "startfile", opened.append, raising=False)
+    agent_setup.show_text(tmp_path / "agents.toml")
+    assert opened == [tmp_path]
 
 
 # -- at launch -------------------------------------------------------------------------
