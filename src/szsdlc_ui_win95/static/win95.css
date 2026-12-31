@@ -483,7 +483,9 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .head-actions { display: flex; gap: 6px; align-items: flex-start; }
 .refine { display: grid; gap: 6px; padding: 8px 6px; }
 .refine .row > span { width: 48px; flex: none; }
-.refine .row > .field { flex: 1; }
+.refine .row > .field { flex: 1; min-width: 0; }
+.refine.share .row > span { width: 62px; }
+.acts { flex-wrap: wrap; margin-top: 8px; }
 .drop-what { margin: 0 0 6px; }
 .refine-parent { display: grid; gap: 4px; }
 .refine-parent select { width: 100%; }

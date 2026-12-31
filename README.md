@@ -85,7 +85,17 @@ writes to a project.
   here, each with its gate ("needs plan.md"). Other… picks any declared
   status, and asks for a reason, because the move skips the workflow. Where a
   workflow's steps have phases, statuses are shown by szsdlc's label ("To
-  design"), with the stored value (`design.queued`) in the tooltip.
+  design"), with the stored value (`design.queued`) in the tooltip, and the
+  moves are in words: "Assign for designing…" and "Start designing…" ask who
+  takes the item, and "Finish designing" ends the step.
+- **Assignment and Review:** the item's page shows who holds the item, and who
+  is reviewing it, their verdicts and the commits these cover. **Assign…** and
+  **Let go…** change the holder; **Review it…**, **Verdict…**, **New
+  commits…** and **Leave…** take an item through a review. szsdlc decides who
+  may, and moves the item when the last verdict is in. It sends each of these
+  at once, together with any unsent changes, so that others see it.
+  **Waiting for the owner**, in the tree, holds the items in a step whose
+  `holder` is the owner, such as a merge.
 - **Tags:** × removes a tag, and + Tag adds one, suggesting the project's
   tags.
 - **Fields:** the pencil beside a declared field opens an editor of its kind:

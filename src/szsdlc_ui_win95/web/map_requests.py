@@ -18,8 +18,10 @@ from fastapi import Request
 from pydantic import BaseModel, ValidationError
 
 from .map_responses import Refused, problem
-from .wire_model import (AssistApplyRequest, AssistReplyRequest, AssistStartRequest, CaptureRequest, DropRequest,
-                         OpenProjectRequest, RefineRequest, RefreshRequest, ScheduleRequest, SetRequest, TagRequest)
+from .wire_model import (AssignRequest, AssistApplyRequest, AssistReplyRequest, AssistStartRequest, CaptureRequest,
+                         DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, ReviewClaimRequest,
+                         ReviewLeaveRequest, ReviewUpdateRequest, ReviewVerdictRequest, ScheduleRequest, SetRequest,
+                         TagRequest, UnassignRequest)
 
 #: KiB. A whole draft holds the text of several items, so its routes take more than one edit does.
 MAX_BODY = 64
@@ -124,6 +126,36 @@ def schedule_args(body: dict) -> dict:
     asked = validated(ScheduleRequest, body)
     return {"horizon": asked.horizon, "expect": asked.expect, "roadmap": asked.roadmap, "after": asked.after,
             "top": asked.top}
+
+
+def assign_args(body: dict) -> dict:
+    """An Assign body as the service's keyword arguments."""
+    return validated(AssignRequest, body).model_dump()
+
+
+def unassign_args(body: dict) -> dict:
+    """An Unassign body as the service's keyword arguments."""
+    return validated(UnassignRequest, body).model_dump()
+
+
+def review_claim_args(body: dict) -> dict:
+    """A review's Claim body as the service's keyword arguments."""
+    return validated(ReviewClaimRequest, body).model_dump()
+
+
+def review_verdict_args(body: dict) -> dict:
+    """A review's Verdict body as the service's keyword arguments."""
+    return validated(ReviewVerdictRequest, body).model_dump()
+
+
+def review_update_args(body: dict) -> dict:
+    """A review's Update body as the service's keyword arguments."""
+    return validated(ReviewUpdateRequest, body).model_dump()
+
+
+def review_leave_args(body: dict) -> dict:
+    """A review's Leave body as the service's keyword arguments."""
+    return validated(ReviewLeaveRequest, body).model_dump()
 
 
 def assist_start_args(body: dict) -> dict:

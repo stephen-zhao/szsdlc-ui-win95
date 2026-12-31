@@ -139,6 +139,64 @@ class ScheduleRequest(BaseModel):
     top: StrictBool = False
 
 
+class AssignRequest(BaseModel):
+    """Give an item to somebody, through `szsdlc assignee set`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    who: StrictStr
+    #: The step to take it for, where that is not plain from its status.
+    step: StrictStr | None = None
+    #: To start later: the step's `queued`, not its `active`.
+    queue: StrictBool = False
+
+
+class UnassignRequest(BaseModel):
+    """Let an item go, through `szsdlc assignee clear`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    #: Who is letting go.
+    who: StrictStr
+    #: Given only to take it from somebody else.
+    reason: StrictStr | None = None
+
+
+class ReviewClaimRequest(BaseModel):
+    """Start reviewing an item, through `szsdlc review claim`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    who: StrictStr
+    #: The review it is for, where several may follow.
+    step: StrictStr | None = None
+
+
+class ReviewVerdictRequest(BaseModel):
+    """Finish a review, through `szsdlc review verdict`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    who: StrictStr
+    #: One of the schema descriptor's `verdicts`.
+    verdict: StrictStr
+    #: Each pull request with the commit reviewed, as `owner/repo#7@1a2b3c4`.
+    at: list[StrictStr]
+
+
+class ReviewUpdateRequest(BaseModel):
+    """New commits to review, through `szsdlc review update`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    #: As in a verdict.
+    at: list[StrictStr]
+    #: Pull requests that are no longer part of it.
+    without: list[StrictStr] = []
+
+
+class ReviewLeaveRequest(BaseModel):
+    """Give up a review, through `szsdlc review leave`."""
+    model_config = ConfigDict(extra="forbid")
+    expect: str
+    who: StrictStr
+
+
 class Edit(BaseModel):
     """One change this viewer made since the last send."""
     at: str

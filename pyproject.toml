@@ -48,9 +48,9 @@ installer = [
 ]
 
 # TEMPORARY, not to be merged: steps with phases are not in a release of szsdlc
-# yet (szsdlc#68). Replaced by a higher minimum version above once they are.
+# yet (szsdlc#68 to #70). Replaced by a higher minimum version above once they are.
 [tool.uv.sources]
-zhaostephen-szsdlc = { git = "https://github.com/stephen-zhao/szsdlc", branch = "claude/cool-rubin-rv4wzf-wi-0134" }
+zhaostephen-szsdlc = { git = "https://github.com/stephen-zhao/szsdlc", branch = "claude/cool-rubin-rv4wzf-wi-0136" }
 
 [project.scripts]
 szsdlc-ui-win95 = "szsdlc_ui_win95.cli:main"

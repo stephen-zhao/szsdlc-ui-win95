@@ -102,8 +102,11 @@ PIPELINE = {
                "requires_artifact": ["design.md"], "labels": {"active": "designing", "finished": "designed"}},
     "execute": {"phases": ["queued", "active", "finished"], "to": ["review", "dropped"],
                 "labels": {"active": "executing", "finished": "executed"}},
-    "review": {"phases": ["queued", "active"], "to": ["merge", "dropped"], "requires_artifact": ["plan.md"]},
-    "merge": {"phases": ["queued"], "to": ["done", "dropped"]},
+    "review": {"phases": ["queued", "active"], "to": ["revise", "merge", "dropped"], "holder": "reviewers",
+               "requires_artifact": ["plan.md"]},
+    "revise": {"phases": ["queued", "active"], "to": ["review", "dropped"], "holder": "author",
+               "labels": {"active": "revising"}},
+    "merge": {"phases": ["queued"], "to": ["done", "dropped"], "holder": "owner"},
     "done": {"terminal": True},
     "dropped": {"terminal": True, "abandoned": True},
 }
@@ -125,16 +128,18 @@ def phased(tmp_path) -> Path:
     szsdlc(root, "schedule", "EPIC-0001", "--horizon", "next")
     for title in ("Not looked at yet", "Being groomed", "Ready to schedule", "On its way", "Under review"):
         szsdlc(root, "new", "work_item", "--title", title)
-    for n, statuses in ((2, ("active",)), (3, ("active", "finished")), (4, ("active", "finished")), (5, ("active", "finished"))):
-        for phase in statuses:
-            szsdlc(root, "set", f"WI-000{n}", f"status=groom.{phase}")
+    for n in (2, 3, 4, 5):
+        szsdlc(root, "assignee", "set", f"WI-000{n}", "--who", "ada")
+    for n in (3, 4, 5):
+        szsdlc(root, "set", f"WI-000{n}", "status=groom.finished")
     for n in (4, 5):
         szsdlc(root, "schedule", f"WI-000{n}", "--horizon", "now")
-        szsdlc(root, "set", f"WI-000{n}", "status=design.active")
+        szsdlc(root, "assignee", "set", f"WI-000{n}", "--who", "ada", "--step", "design")
     home = next((root / "work-items").glob("WI-0005-*"))
     (home / "design.md").write_text("# Design\n", encoding="utf-8")
-    for status in ("design.finished", "execute.active", "execute.finished", "review.active"):
-        szsdlc(root, "set", "WI-0005", f"status={status}")
+    szsdlc(root, "assignee", "set", "WI-0005", "--who", "ada", "--step", "execute")
+    szsdlc(root, "set", "WI-0005", "status=execute.finished")
+    szsdlc(root, "review", "claim", "WI-0005", "--who", "grace")
     return root
 
 
