@@ -1494,16 +1494,12 @@ wheels = [
 
 [[package]]
 name = "zhaostephen-szsdlc"
-version = "0.2.32"
-source = { registry = "https://pypi.org/simple" }
+version = "0.2.43"
+source = { git = "https://github.com/stephen-zhao/szsdlc?branch=claude%2Fcool-rubin-rv4wzf-wi-0134#a81823124d57576b59a6364d9427341bd09a9666" }
 dependencies = [
     { name = "jinja2" },
     { name = "jsonschema" },
     { name = "pyyaml" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/11/d7/c34b9721406647642615eddab5ce255061bca74bc023eb044c84bf16f478/zhaostephen_szsdlc-0.2.32.tar.gz", hash = "sha256:346baf7252726be457d535fbcc6d51c1b54a52755661def62dcb124bc21fc3af", size = 353790, upload-time = "2026-12-28T04:43:06.434Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/54/f4/8f87c48c52c6c58a8fc72ecb5fe0143ea5e97ec2e4687baecb149b5e0b36/zhaostephen_szsdlc-0.2.32-py3-none-any.whl", hash = "sha256:1aa928e014df2638c4fb0fbc3558a95960dd8dd4a24fb5f87a4782829223ca42", size = 202616, upload-time = "2026-12-28T04:43:05.048Z" },
 ]
 
 [[package]]
@@ -1550,7 +1546,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0" },
     { name = "uvicorn", specifier = ">=0.54.0" },
-    { name = "zhaostephen-szsdlc", specifier = ">=0.2.29" },
+    { name = "zhaostephen-szsdlc", git = "https://github.com/stephen-zhao/szsdlc?branch=claude%2Fcool-rubin-rv4wzf-wi-0134" },
 ]
 provides-extras = ["agent", "dev", "windows"]
 

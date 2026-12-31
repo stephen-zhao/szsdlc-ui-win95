@@ -14,6 +14,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
+import yaml
 from szsdlc import cli as sz_cli
 
 
@@ -90,6 +91,50 @@ def project(tmp_path) -> Path:
     szsdlc(root, "schedule", "EPIC-0001", "--horizon", "next")
     szsdlc(root, "capture", "maybe a dark scheme")
     szsdlc(root, "render")
+    return root
+
+
+#: A work item's way through ADR-0006's pipeline.
+PIPELINE = {
+    "groom": {"phases": ["queued", "active", "finished"], "to": ["design", "dropped"],
+              "labels": {"active": "grooming", "finished": "groomed"}},
+    "design": {"phases": ["queued", "active", "finished"], "to": ["execute", "dropped"],
+               "requires_artifact": ["design.md"], "labels": {"active": "designing", "finished": "designed"}},
+    "execute": {"phases": ["queued", "active", "finished"], "to": ["review", "dropped"],
+                "labels": {"active": "executing", "finished": "executed"}},
+    "review": {"phases": ["queued", "active"], "to": ["merge", "dropped"], "requires_artifact": ["plan.md"]},
+    "merge": {"phases": ["queued"], "to": ["done", "dropped"]},
+    "done": {"terminal": True},
+    "dropped": {"terminal": True, "abandoned": True},
+}
+
+
+@pytest.fixture
+def phased(tmp_path) -> Path:
+    """A project whose work items go through steps with phases; its other types have flat statuses."""
+    root = tmp_path / "phased"
+    root.mkdir()
+    szsdlc(root, "init")
+    config = root / ".szsdlc" / "config.yml"
+    data = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+    data.setdefault("entity_types", {}).setdefault("work_item", {})["workflow"] = {
+        "initial": "groom", "states": {"_replace": True, **PIPELINE}}
+    data.setdefault("roadmaps", {}).setdefault("roadmap", {})["requires_scheduling"] = {"work_item": "groom"}
+    config.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    szsdlc(root, "new", "epic", "--title", "Ship the viewer")
+    szsdlc(root, "schedule", "EPIC-0001", "--horizon", "next")
+    for title in ("Not looked at yet", "Being groomed", "Ready to schedule", "On its way", "Under review"):
+        szsdlc(root, "new", "work_item", "--title", title)
+    for n, statuses in ((2, ("active",)), (3, ("active", "finished")), (4, ("active", "finished")), (5, ("active", "finished"))):
+        for phase in statuses:
+            szsdlc(root, "set", f"WI-000{n}", f"status=groom.{phase}")
+    for n in (4, 5):
+        szsdlc(root, "schedule", f"WI-000{n}", "--horizon", "now")
+        szsdlc(root, "set", f"WI-000{n}", "status=design.active")
+    home = next((root / "work-items").glob("WI-0005-*"))
+    (home / "design.md").write_text("# Design\n", encoding="utf-8")
+    for status in ("design.finished", "execute.active", "execute.finished", "review.active"):
+        szsdlc(root, "set", "WI-0005", f"status={status}")
     return root
 
 
