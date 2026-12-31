@@ -12,18 +12,16 @@ shell there would and ends it when the connection goes.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-import json
 import re
 import shlex
 import subprocess
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import Sequence
 from typing import Any
 
-from claude_agent_sdk import ClaudeSDKClient, Transport
+from claude_agent_sdk import ClaudeSDKClient
 
 from .contract import AssistantError
+from .process import NO_WINDOW, ProcessTransport, claude_arguments, stopped
 from .runners import Connection
 
 #: No prompts, no forwarding of any kind, and a dead connection is noticed in under a minute. Never a shared
@@ -32,10 +30,6 @@ OPTIONS = ("-T", "-a", "-x", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "
            "-o", "ServerAliveCountMax=3", "-o", "ClearAllForwardings=yes", "-o", "RemoteCommand=none",
            "-o", "ControlPath=none")
 NO_CLAUDE, NO_DIRECTORY = 97, 98
-#: A message is one line. The longest is an answer that quotes a whole draft back.
-LONGEST_LINE = 64 * 1024 * 1024
-#: Seconds `claude` gets to end by itself once its input is closed, before the connection is cut.
-CLOSE_GRACE = 5
 
 # Runs on the far computer: program, directory and time limit first, then claude's own arguments.
 # No single quotes in either script: they are quoted once more for each shell on the way.
@@ -81,110 +75,8 @@ def remote_command(program: str, directory: str, limit: float, arguments: Sequen
     return shlex.join(["exec", "sh", "-c", LOGIN, "sh", run])
 
 
-def claude_arguments(options: Any) -> list[str]:
-    """claude's arguments for the options `Assistant` sets. The SDK applies them itself only to a local program.
-
-    A test holds these to what the SDK would pass.
-    """
-    servers = {name: {k: v for k, v in server.items() if k != "instance"}
-               for name, server in options.mcp_servers.items()}
-    arguments = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
-                 f"--system-prompt={options.system_prompt}", f"--tools={','.join(options.tools)}",
-                 f"--setting-sources={','.join(options.setting_sources)}", "--strict-mcp-config",
-                 "--mcp-config", json.dumps({"mcpServers": servers}),
-                 "--permission-prompt-tool=stdio", f"--max-turns={options.max_turns}"]
-    if options.model:
-        arguments.append(f"--model={options.model}")
-    if options.resume:
-        arguments.append(f"--resume={options.resume}")
-    return arguments
-
-
-def _last(said: str) -> str | None:
-    """The last thing said, but for what ssh says when all is well."""
-    return next((x.strip() for x in reversed(said.splitlines())
-                 if x.strip() and not x.startswith("Warning: Permanently added")), None)
-
-
 def no_ssh() -> AssistantError:
     return AssistantError("This computer has no ssh program.", "Install OpenSSH's client, then try again.")
-
-
-class SshTransport(Transport):
-    """The SDK's messages, one JSON object a line, through a program that ends on another computer."""
-
-    def __init__(self, command: Sequence[str]):
-        self.command = list(command)
-        #: Whether anything came back, so a connection that was lost can be told from one never made.
-        self.answered = False
-        self.missing = False
-        #: Whether it was closed while it still ran, so that how it ended says nothing of why.
-        self.closed_first = False
-        self._process: asyncio.subprocess.Process | None = None
-        self._said = b""
-        self._listening: asyncio.Task | None = None
-
-    async def connect(self) -> None:
-        try:
-            self._process = await asyncio.create_subprocess_exec(
-                *self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                limit=LONGEST_LINE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except FileNotFoundError:
-            self.missing = True
-            raise
-        self._listening = asyncio.create_task(self._listen())
-
-    async def _listen(self) -> None:
-        """Keep the end of what is said on the side, which is where ssh and claude say what went wrong."""
-        while part := await self._process.stderr.read(4096):
-            self._said = (self._said + part)[-8192:]
-
-    async def write(self, data: str) -> None:
-        self._process.stdin.write(data.encode())
-        await self._process.stdin.drain()
-
-    async def read_messages(self) -> AsyncIterator[dict[str, Any]]:
-        async for line in self._process.stdout:
-            if not line.startswith(b"{"):
-                continue  # a profile that greets, before claude starts
-            message = json.loads(line)
-            self.answered = True
-            yield message
-        code = await self._process.wait()
-        if code:
-            raise ConnectionError(f"ended with {code}")
-
-    async def _ending(self) -> None:
-        """Give it time to end, and what it said last to arrive, which can be after it has ended."""
-        ended = asyncio.ensure_future(self._process.wait())
-        await asyncio.wait({ended, self._listening}, timeout=CLOSE_GRACE)
-        ended.cancel()
-
-    async def outcome(self) -> tuple[int | None, str]:
-        """How it ended, None while it has not, and what was said on the side."""
-        await self._ending()
-        return self._process.returncode, self._said.decode(errors="replace")
-
-    async def end_input(self) -> None:
-        with contextlib.suppress(OSError):
-            self._process.stdin.close()
-
-    async def close(self) -> None:
-        if self._process is None:
-            return
-        self.closed_first = self._process.returncode is None
-        await self.end_input()
-        try:
-            await self._ending()
-        finally:
-            if self._process.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    self._process.kill()
-                await self._process.wait()
-            self._listening.cancel()  # only when something else still holds its stderr
-
-    def is_ready(self) -> bool:
-        return self._process is not None and self._process.returncode is None
 
 
 class Ssh:
@@ -212,14 +104,14 @@ class Ssh:
     def connect(self, options: Any, timeout: float) -> Connection:
         # The far limit is only for when nothing here is left to end the turn, so it comes later.
         remote = remote_command(self.claude, self.directory, timeout + 60, claude_arguments(options))
-        transport = SshTransport(self.command(remote))
+        transport = ProcessTransport(self.command(remote))
 
         async def why() -> AssistantError | None:
             if transport.missing:
                 return no_ssh()
             code, said = await transport.outcome()
             ours = code in (255, NO_CLAUDE, NO_DIRECTORY)  # a reason of its own, whoever was first
-            if transport.closed_first and not transport.answered and not ours and _last(said) is None:
+            if transport.silent and not ours:
                 return AssistantError(f"Claude Code on {self.name} did not answer.",
                                       "Connect to it with ssh and run claude there, to see whether it starts.")
             return self.explain(code, said, transport.answered)
@@ -231,7 +123,7 @@ class Ssh:
         try:
             ended = subprocess.run(self.command(remote), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                    encoding="utf-8", errors="replace", timeout=90, check=False,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                   creationflags=NO_WINDOW)
         except FileNotFoundError as err:
             raise no_ssh() from err
         except subprocess.TimeoutExpired as err:
@@ -255,11 +147,7 @@ class Ssh:
         if code is not None and code < 0:  # ssh itself was ended
             return AssistantError(f"The connection to {name} was lost.", "Try again.")
         if code != 255:
-            if re.search(r"unknown option", said, re.IGNORECASE):
-                return AssistantError(f"Claude Code on {name} is too old for this.", "Run claude update there.")
-            if code:
-                return AssistantError(f"Claude Code on {name} stopped: {_last(said) or 'it did not say why'}")
-            return None
+            return stopped(name, code, said)
         if answered:
             return AssistantError(f"The connection to {name} was lost.", "Try again.")
         for pattern, what, fix in (

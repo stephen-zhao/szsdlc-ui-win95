@@ -50,6 +50,7 @@ a = Analysis(
     excludes=["tkinter", "setuptools", "pkg_resources", "_distutils_hack"],
 )
 licences.check([name for name, _, _ in (*a.pure, *a.binaries)], carried)
+licences.leave_out_claude([name for name, _, _ in (*a.binaries, *a.datas)])
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts,

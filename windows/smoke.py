@@ -142,7 +142,7 @@ def drafts(app: Installed, pid: str, work: Path) -> None:
     with Watch() as watch:
         out = ask(running, f"api/p/{pid}/entities/{ref}/assist/refine", {"note": "!slow"})
     check(out["draft"]["items"], "an agent drafts in the installed app")
-    print(f"   console windows during the turn: {', '.join(watch.opened.values()) or 'none'}", flush=True)
+    check(not watch.opened, f"with no console window ({', '.join(watch.opened.values()) or 'none'})")
     run(app.program, "--quit", timeout=60)
     check(ended(process), "and it quits")
 

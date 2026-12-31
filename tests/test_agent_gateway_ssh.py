@@ -39,10 +39,11 @@ from agent_gateway import (  # noqa: E402
     Call,
     Feature,
     ProposalTool,
+    process,  # noqa: E402
 )
-from agent_gateway import ssh as gateway_ssh  # noqa: E402
 from agent_gateway.assistant import CANCELLED, Recorder  # noqa: E402
-from agent_gateway.ssh import Ssh, claude_arguments, remote_command  # noqa: E402
+from agent_gateway.process import claude_arguments  # noqa: E402
+from agent_gateway.ssh import Ssh, remote_command  # noqa: E402
 
 TOOL = ProposalTool("propose_items", "Propose the items.", {
     "type": "object", "required": ["title"], "additionalProperties": False,
@@ -287,13 +288,13 @@ def test_a_failed_turn_that_talks_about_logging_in_is_not_a_missing_login(far):
 def test_the_reason_is_kept_when_it_is_read_late(far, monkeypatch):
     """What was said on the side can still be on its way when the program has ended."""
     (far / ".local/bin" / PROGRAM).write_text("#!/bin/sh\necho 'Something broke' >&2; exit 3\n", encoding="utf-8")
-    listen = gateway_ssh.SshTransport._listen
+    listen = process.ProcessTransport._listen
 
     async def late(self):
         await asyncio.sleep(0.5)
         await listen(self)
 
-    monkeypatch.setattr(gateway_ssh.SshTransport, "_listen", late)
+    monkeypatch.setattr(process.ProcessTransport, "_listen", late)
     with pytest.raises(AssistantError, match="stopped: Something broke"):
         assistant().turn(FEATURE, "x")
 
@@ -313,7 +314,7 @@ def given_up_on(runner: Ssh, after: float = 0.5) -> str:
 
 
 def test_an_ssh_that_hangs_says_so(monkeypatch):
-    monkeypatch.setattr(gateway_ssh, "CLOSE_GRACE", 0.5)
+    monkeypatch.setattr(process, "CLOSE_GRACE", 0.5)
     deaf = (sys.executable, "-c", "import time; time.sleep(60)")
     assert "Claude Code on the build box did not answer" in given_up_on(Ssh("the build box", "box", ssh=deaf))
 
@@ -415,13 +416,13 @@ def test_a_turn_over_a_real_connection(sshd, tmp_path):
 def test_a_dropped_connection_ends_the_far_program(sshd, tmp_path, monkeypatch):
     program, pid = far_program(tmp_path, STUB_HANG="1"), tmp_path / "stub.pid"
     started = []
-    connect = gateway_ssh.SshTransport.connect
+    connect = process.ProcessTransport.connect
 
     async def remember(self):
         await connect(self)
         started.append(self._process)
 
-    monkeypatch.setattr(gateway_ssh.SshTransport, "connect", remember)
+    monkeypatch.setattr(process.ProcessTransport, "connect", remember)
 
     def drop():
         assert wait_for(pid.exists)

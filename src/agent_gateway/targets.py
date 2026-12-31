@@ -31,7 +31,7 @@ from typing import Any
 
 from .assistant import Assistant
 from .contract import AssistantError, Feature, Turn
-from .runners import Local, Runner
+from .runners import Local, Runner, find_claude
 
 KINDS = {"local": {"kind", "claude", "directory"}, "ssh": {"kind", "host", "claude", "directory"}}
 
@@ -125,5 +125,8 @@ def _runner(name: str, table: Mapping[str, Any]) -> Runner:
 
 def find(program: str) -> str | None:
     """The full path of a program on this computer, named by path or as the PATH has it. None when there is none."""
+    if program == "claude":  # on Windows the PATH may have npm's script for it too, which cannot be used
+        found = find_claude() or shutil.which(program)
+        return str(Path(found).absolute()) if found else None
     found = shutil.which(os.path.expanduser(program))
     return str(Path(found).absolute()) if found else None

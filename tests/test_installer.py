@@ -36,6 +36,17 @@ def test_a_bundled_package_without_its_licence_stops_the_build(licences):
         licences.check(["fastapi", "_pytest.config"], carried)
 
 
+def test_the_agent_extra_ships_its_licences_and_not_claude_codes_program(licences):
+    pytest.importorskip("claude_agent_sdk")
+    carried = licences.distributions(APP, extras=("agent",))
+    assert {"claude-agent-sdk", "mcp", "jsonschema"} <= set(carried)
+    assert {folder for _, folder in licences.collect(carried)} >= {"licences/claude-agent-sdk", "licences/mcp"}
+    licences.leave_out_claude(["claude_agent_sdk/py.typed", "licences/claude-agent-sdk/LICENSE", "python313.dll"])
+    for name in ("claude_agent_sdk\\_bundled\\claude.exe", "claude_agent_sdk/_bundled/claude"):
+        with pytest.raises(SystemExit, match="must not be in it"):
+            licences.leave_out_claude(["python313.dll", name])
+
+
 def test_the_installer_and_the_bundle_name_the_same_program():
     script = (WINDOWS / "installer.iss").read_text(encoding="utf-8")
     app = re.search(r'#define App "(.+)"', script).group(1)

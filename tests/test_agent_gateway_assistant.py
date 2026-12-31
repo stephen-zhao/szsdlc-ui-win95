@@ -32,8 +32,11 @@ def test_the_session_is_locked_down():
     assert set(o.mcp_servers) == {"propose"}
     assert o.system_prompt == "Be brief."
     assert (o.max_turns, o.resume) == (3, None)
-    near = Local("/opt/claude", "/work").connect(o, 1).client.options
-    assert (near.cli_path, near.cwd, near.tools, near.setting_sources) == ("/opt/claude", "/work", [], [])
+    near = Local("/opt/claude", "/work").connect(o, 1).client
+    assert (near.options.tools, near.options.setting_sources) == ([], [])
+    ran = near._custom_transport
+    assert (ran.command[0], ran.directory) == ("/opt/claude", "/work")
+    assert {"--tools=", "--setting-sources=", "--strict-mcp-config"} <= set(ran.command)
 
 
 def test_a_reply_resumes_its_session():
