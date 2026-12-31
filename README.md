@@ -83,7 +83,9 @@ writes to a project.
 
 - **Status:** the status button lists the moves the workflow allows from
   here, each with its gate ("needs plan.md"). Other… picks any declared
-  status, and asks for a reason, because the move skips the workflow.
+  status, and asks for a reason, because the move skips the workflow. Where a
+  workflow's steps have phases, statuses are shown by szsdlc's label ("To
+  design"), with the stored value (`design.queued`) in the tooltip.
 - **Tags:** × removes a tag, and + Tag adds one, suggesting the project's
   tags.
 - **Fields:** the pencil beside a declared field opens an editor of its kind:
@@ -113,7 +115,8 @@ writes to a project.
   roadmap, when there are several).
 
 **An edit is never blocked for what it leaves to finish.** The status menu says
-when a move will leave an item to be scheduled ("needs a roadmap slot"), and
+when a move will leave an item to be scheduled ("needs a roadmap slot"), or is
+refused until it is ("schedule it first"), and
 the item's page lists its `szsdlc validate` findings under the header, the ones
 the last change left first, each with a button for its next step or szsdlc's
 own fix. Send changes names the project's errors before sending, and still
@@ -349,7 +352,10 @@ $f = "szsdlc-ui-win95-setup-X.Y.Z.exe"; (Get-FileHash $f).Hash -eq (Get-Content 
   and on the web.
 - **Every collection has three views,** Details, Board and Graph. The board
   groups by status, type, parent, roadmap horizon, tag or any declared field;
-  the roadmap is a board grouped by horizon, with dependency arrows.
+  the roadmap is a board grouped by horizon, with dependency arrows. By status
+  it has a column per workflow step, with the step's phases as groups inside;
+  where there are phases, all three views can be narrowed to a step, a phase or
+  both.
 - **Hide closed,** everywhere in a window: every item in a status declared
   `terminal` (done, dropped and the like).
 - **Markdown, properly.** GitHub-flavoured Markdown, sanitised, with heading

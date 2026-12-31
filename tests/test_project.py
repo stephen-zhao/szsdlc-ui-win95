@@ -32,6 +32,37 @@ def test_schema_comes_from_szsdlc_config(project):
     assert [d["kind"] for d in epic["derived"]] == ["aggregate_progress"]
 
 
+def test_the_schema_passes_on_steps_phases_and_labels(phased):
+    flow = {t["prefix"]: t["workflow"] for t in Project(phased).schema["types"]}
+    steps = {s["name"]: s for s in flow["WI"]["steps"]}
+    assert list(steps) == ["groom", "design", "execute", "review", "merge", "done", "dropped"]
+    assert steps["review"]["phases"] == [{"phase": "queued", "status": "review.queued"},
+                                         {"phase": "active", "status": "review.active"}]
+    assert steps["done"]["phases"] == [] and steps["design"]["to"] == ["execute", "dropped"]
+    statuses = {s["name"]: s for s in flow["WI"]["statuses"]}
+    assert [statuses[f"design.{p}"]["label"] for p in ("queued", "active", "finished")] == ["To design", "designing", "designed"]
+    assert statuses["design.active"]["step"] == "design" and statuses["design.active"]["phase"] == "active"
+    # A step is checked at its `finished`, or on the way out if it has none.
+    assert statuses["design.finished"]["requires_artifact"] == ["design.md"]
+    assert statuses["design.finished"]["leaving"]["requires_artifact"] == []
+    assert statuses["review.active"]["leaving"]["requires_artifact"] == ["plan.md"]
+    # An item has to be on the roadmap to leave `groom`.
+    assert statuses["groom.finished"]["leaving"]["needs_roadmap"] == ["roadmap"]
+    assert statuses["groom.finished"]["needs_roadmap"] == [] and statuses["design.queued"]["needs_roadmap"] == ["roadmap"]
+    # A flat status is a step of its own, labelled with its name.
+    assert [s["name"] for s in flow["EPIC"]["steps"]] == [s["name"] for s in flow["EPIC"]["statuses"]]
+    assert all(s["step"] == s["label"] == s["name"] and s["phase"] is None for s in flow["EPIC"]["statuses"])
+
+
+def test_a_config_szsdlc_cannot_read_says_the_viewer_may_be_too_old(project):
+    config = project / ".szsdlc" / "config.yml"
+    config.write_text(config.read_text(encoding="utf-8") + "\nfrom_the_future: true\n", encoding="utf-8")
+    with pytest.raises(ProjectError) as excinfo:
+        Project(project)
+    assert "from_the_future" in str(excinfo.value)
+    assert "update the viewer" in excinfo.value.fix
+
+
 def test_rows_carry_traits_placement_and_authored_relations(project):
     p = Project(project)
     rows = {r["id"]: r for r in p.rows()}
