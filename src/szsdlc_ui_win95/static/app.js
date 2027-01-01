@@ -1247,7 +1247,7 @@
       actButtons(r.open ? ['Review it…', () => claimReview(d)] : null, r.open && r.reviewers.length ? ['Verdict…', () => giveVerdict(d)] : null,
         r.open || (r.commits.length && !stateOf(d)?.terminal) ? ['New commits…', () => newCommits(d)] : null, r.open && r.reviewers.length ? ['Leave…', () => leaveReview(d)] : null));
   }
-  // The same form for a forced move, which waits to be sent as other edits do.
+  // The same form for a forced move. Whether szsdlc sends it at once depends on the move.
   function otherStatus(d, t) {
     const what = h('p', { style: { margin: '0' } }), pick = h('select', { class: 'field', id: uid() }, t.workflow.statuses.filter((s) => s.name !== d.status).map((s) => h('option', { value: s.name }, withStored(s.label, s.name))));
     const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: 'Why this move skips the workflow' });

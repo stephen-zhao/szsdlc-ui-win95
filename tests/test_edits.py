@@ -592,7 +592,7 @@ FIRST = step("new", type="work_item", title="Never made")
     ([], "no operations"),
     ([FIRST, step("sync")], "'sync' cannot be applied"),
     ([FIRST, {"op": "tag"}], "no params"),
-    ([FIRST, step("set", ref="$1", assignments=["status=done"], force=True)], "'force' cannot be given"),
+    ([FIRST, step("set", ref="$1", assignments=["status=closed"], force=True)], "'force' cannot be given"),
     ([FIRST, step("new", type="work_item", title="T", status="done")], "'status' cannot be given"),
     ([FIRST, step("tag", ref="$2", tags=["x"])], "not an earlier operation"),
     ([FIRST, step("tag", ref="$0", tags=["x"])], "not an earlier operation"),
@@ -714,3 +714,24 @@ def test_an_assignment_is_sent_at_once_with_what_was_unsent(remote, isolated_szs
     out = svc.assign(pid, "WI-0002", who="ada", expect=out["entity"]["hash"])
     assert out["entity"]["assignment"]["who"] == "ada"
     assert out["changes"] == {"unsent": False, "edits": [], "outside": False}
+
+
+def test_what_a_drop_sent_is_no_longer_listed_as_unsent(remote, isolated_szsdlc):  # noqa: F811
+    registry = Registry()
+    pid = registry.add(remote.as_uri())
+    svc = ViewerService(registry)
+    svc.tag(pid, "WI-0002", ["mine"], expect=svc.entity(pid, "WI-0002")["hash"])
+    out = svc.drop(pid, "WI-0001", reason="not needed", expect=svc.entity(pid, "WI-0001")["hash"])
+    assert out["changes"] == {"unsent": False, "edits": [], "outside": False}
+    out = svc.tag(pid, "WI-0002", ["later"], expect=svc.entity(pid, "WI-0002")["hash"])
+    assert [(e["ref"], e["summary"]) for e in out["changes"]["edits"]] == [("WI-0002", "tag +later")]
+
+
+def test_a_list_that_sends_halfway_leaves_only_the_rest_unsent(remote, isolated_szsdlc):  # noqa: F811
+    registry = Registry()
+    loaded = registry.get(registry.add(remote.as_uri()))
+    applied = loaded.edits.apply([  # the first closes an item, and is sent at once
+        step("set", ref="WI-0001", assignments=["status=dropped"], expect=loaded.entity("WI-0001")["hash"]),
+        step("tag", ref="WI-0002", tags=["later"], expect=loaded.entity("WI-0002")["hash"])])
+    assert applied.refusal is None
+    assert [e["ref"] for e in loaded.edits.changes()["edits"]] == ["WI-0002"]

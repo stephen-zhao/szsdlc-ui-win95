@@ -32,6 +32,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from szsdlc import backend as sz_backend
 from szsdlc import errors as sz_errors
 from szsdlc import ops as sz_ops
 
@@ -197,8 +198,8 @@ class Edits:
 
         The list is checked before anything runs, and a malformed one is
         raised. Once it runs, a refusal comes back in the result: what ran is
-        kept, unsent and in the log, as any edit is. No other write by this
-        viewer lands in between.
+        kept, and in the log while it is unsent, as any edit is. No other write
+        by this viewer lands in between.
         """
         _check(ops)
         ran: list[tuple[str, Any]] = []
@@ -257,17 +258,18 @@ class Edits:
             try:
                 return sz_ops.call(op, params, str(self.project.sdlc_root))
             finally:
+                self._forget_sent()
                 self.project.reload()
-                # Even when refused: szsdlc sends what is unsent before it decides.
-                if not self.changes()["unsent"]:
-                    self.clear()
 
     def _call(self, op: str, params: dict) -> Any:
         """One operation, and its line in the log; the caller holds the lock and reloads."""
-        result = sz_ops.call(op, params, str(self.project.sdlc_root))
-        ref, summary = LOGGED[op](params, result)
-        self._record(ref, op, summary)
-        return result
+        try:
+            result = sz_ops.call(op, params, str(self.project.sdlc_root))
+            ref, summary = LOGGED[op](params, result)
+            self._record(ref, op, summary)
+            return result
+        finally:
+            self._forget_sent()
 
     def send(self) -> Any:
         """`szsdlc sync`, once: render, then send unsent changes and take in others'.
@@ -288,6 +290,16 @@ class Edits:
         stamp = _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
         with self._log_lock:
             self._log.append(Edit(stamp, ref, op, summary))
+
+    def _forget_sent(self) -> None:
+        """Forget the log when nothing is left unsent, after every operation.
+
+        szsdlc sends some of them itself, such as a drop, and everything unsent
+        with them. It may also send before it refuses. A project kept in place
+        has nothing to send, so its log stays.
+        """
+        if sz_backend.relocates(self.project.backend) and not self.changes()["unsent"]:
+            self.clear()
 
     def clear(self) -> None:
         """Forget the log: everything in it was sent, or replaced by a refresh."""
