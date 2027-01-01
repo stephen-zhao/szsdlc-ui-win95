@@ -37,6 +37,8 @@ const { chromium } = require('playwright');
 
   const items = path.dirname(path.dirname(plan));
   const record = (id) => path.join(items, fs.readdirSync(items).find((f) => f.startsWith(id)), 'entity.md');
+  const recordElsewhere = (commits) => fs.writeFileSync(record('WI-0005'),
+    fs.readFileSync(record('WI-0005'), 'utf8').replace(/^review_commits:.*(\n- .*)*$/m, `review_commits: [${commits}]`));
 
   await step('started for somebody, then finished', async () => {
     await open('WI-0001');
@@ -87,11 +89,12 @@ const { chromium } = require('playwright');
     await ok('Start'); await gone();
     await has('Review', 'lin');
   });
-  const verdict = async (who, what, commit, then = gone) => {
+  const verdict = async (who, what, commit, then = gone, meanwhile = () => {}) => {
     await press('Review', 'Verdict…');
     await field('Reviewer:').selectOption(who);
     await field('Verdict:').selectOption(what);
     if (commit) await field('Commits:').fill(commit);
+    meanwhile();
     await ok('Give verdict'); await then();
   };
   await step('approved but held up says by what; a change asked for sends it back to its author', async () => {
@@ -114,9 +117,8 @@ const { chromium } = require('playwright');
     await press('Review', 'New commits…');
     await field('Commits:').fill('acme/app#7@5d6e7f8');
     // Another pull request is recorded meanwhile: it is not taken off.
-    const text = fs.readFileSync(record('WI-0005'), 'utf8');
-    fs.writeFileSync(record('WI-0005'), text.replace(/^review_commits: .*$/m, 'review_commits: [acme/app#7@1a2b3c4, acme/api#9@3333333]'));
-    await ok('Update'); await refusal('changed elsewhere');
+    recordElsewhere('acme/app#7@1a2b3c4, acme/api#9@3333333');
+    await ok('Update'); await refusal('New under Commits: acme/api#9@3333333.');
     if (await field('Commits:').inputValue() !== 'acme/api#9@3333333\nacme/app#7@5d6e7f8') throw new Error(`the box has ${await field('Commits:').inputValue()}`);
     await ok('Update'); await gone();
     await has('Review', 'acme/app#7 at 5d6e7f8'); await has('Review', 'acme/api#9 at 3333333');
@@ -124,7 +126,16 @@ const { chromium } = require('playwright');
     for (const who of ['grace', 'lin']) {
       await press('Review', 'Review it…'); await field('Who:').fill(who); await ok('Start'); await gone();
     }
-    await verdict('grace', 'approve'); await verdict('lin', 'approve-with-comments');
+    // While the verdict is written, a pull request is added and another moves on.
+    // The first joins the box. The second does not: that commit was not read.
+    await verdict('grace', 'approve', null, () => refusal('New under Commits: acme/docs#2@4444444.'),
+      () => recordElsewhere('acme/app#7@6666666, acme/api#9@3333333, acme/docs#2@4444444'));
+    const box = (await field('Commits:').inputValue()).split('\n').sort().join();
+    if (box !== 'acme/api#9@3333333,acme/app#7@5d6e7f8,acme/docs#2@4444444') throw new Error(`the box has ${box}`);
+    await ok('Give verdict'); await refusal('acme/app#7');
+    await field('Commits:').fill('acme/app#7@6666666\nacme/api#9@3333333\nacme/docs#2@4444444');
+    await ok('Give verdict'); await gone();
+    await verdict('lin', 'approve-with-comments');
     await pillIs('To merge');
   });
   await step('what waits for the owner is in one place', async () => {

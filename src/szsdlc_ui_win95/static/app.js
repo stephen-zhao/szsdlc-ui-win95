@@ -1091,7 +1091,7 @@
   const formRow = (label, input, ...more) => h('label', { class: 'row', for: input.id }, h('span', null, label), input, ...more);
   // A small form for one of these. szsdlc sends them at once, with everything
   // unsent. `send` makes the call's body, or null while something is missing.
-  // `caughtUp` runs when the item was read again, with how it was before.
+  // `caughtUp` runs when the item was read again, and may say what it did.
   function shareDialog(d, { title, okLabel, rows, op, send, said, caughtUp = null }) {
     const pid = S.pid;
     const w = openWindow({ title, dialog: true, width: 460 });
@@ -1110,12 +1110,12 @@
       let out;
       try { out = await hub.edit(pid, d.id, op, { expect: d.hash, ...body }); } catch (err) {
         let problem = String(err.message || err), { fix } = err;
-        const before = { ...d };
         // Changed elsewhere, as every heartbeat does: what was typed stays, to send again.
         if (err.refusal?.class === 'stale_precondition' && await readAgain(pid, d)) {
           problem = `${d.id} was changed elsewhere, so nothing was changed. The page now shows it as it is.`;
           fix = `check it, then press ${okLabel} again`;
-          caughtUp?.(before);
+          const added = caughtUp?.();
+          if (added) problem += ` ${added}`;
         }
         inputs().forEach((x) => { x.disabled = false; });
         msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
@@ -1187,24 +1187,31 @@
     const who = pickReviewer(d), at = commitsField(d);
     const verdict = h('select', { class: 'field', id: uid() }, h('option', { value: '' }, '(choose)'), S.schema.verdicts.map((v) => h('option', { value: v, selected: v === chosen || null }, humanize(v))));
     return shareDialog(d, { title: `Verdict on ${d.id}`, okLabel: 'Give verdict', op: 'review/verdict',
+      // A verdict is on the commits that were read, so no line is moved to a newer one.
+      caughtUp: () => joinCommits(at, [], d.review.commits),
       rows: [formRow('Reviewer:', who), formRow('Verdict:', verdict), formRow('Commits:', at)],
       send: () => (verdict.value && linesOf(at).length ? { who: who.value, verdict: verdict.value, at: linesOf(at) } : null), said: (r) => isNow(d, r) });
   }
   // The box holds every pull request there is, so one recorded meanwhile joins
-  // it, or sending the box would take it off. What the person wrote stays.
+  // it. What the person wrote or took off stays so; a line still as in `was` is
+  // brought up to date. Says what is new in the box.
+  const isIn = (c, lines) => lines.some((x) => x.startsWith(c.pr + '@'));
   function joinCommits(at, was, now) {
     const line = (c) => `${c.pr}@${c.at}`, lines = linesOf(at);
     const own = lines.filter((x) => !was.some((c) => line(c) === x));
-    const named = (c, xs) => xs.some((x) => x.startsWith(c.pr + '@'));
-    const takenOff = was.filter((c) => !named(c, lines)).map((c) => c.pr);
-    at.value = [...now.filter((c) => !named(c, own) && !takenOff.includes(c.pr)).map(line), ...own].join('\n');
+    const takenOff = was.filter((c) => !isIn(c, lines)).map((c) => c.pr);
+    const theirs = now.filter((c) => !isIn(c, own) && !takenOff.includes(c.pr)).map(line);
+    at.value = [...theirs, ...own].join('\n');
+    const added = theirs.filter((x) => !lines.includes(x));
+    return added.length ? `New under Commits: ${added.join(', ')}.` : '';
   }
   function newCommits(d) {
     const at = commitsField(d);
+    let shown = d.review.commits;  // what the box was filled from: only these can be taken off
     return shareDialog(d, { title: `New commits for ${d.id}`, okLabel: 'Update', op: 'review/update',
-      caughtUp: (before) => joinCommits(at, before.review.commits, d.review.commits),
+      caughtUp: () => { const added = joinCommits(at, shown, d.review.commits); shown = d.review.commits; return added; },
       rows: [h('p', null, 'Whoever had finished looks again at a new commit.'), formRow('Commits:', at)],
-      send: () => ({ at: linesOf(at), without: d.review.commits.filter((c) => !linesOf(at).some((x) => x.startsWith(c.pr + '@'))).map((c) => c.pr) }), said: (r) => isNow(d, r) });
+      send: () => ({ at: linesOf(at), without: shown.filter((c) => !isIn(c, linesOf(at))).map((c) => c.pr) }), said: (r) => isNow(d, r) });
   }
   function leaveReview(d) {
     const who = pickReviewer(d);
