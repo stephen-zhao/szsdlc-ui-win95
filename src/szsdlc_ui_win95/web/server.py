@@ -7,12 +7,15 @@ import socket
 import sys
 import threading
 
+from ..services import AssistService
+
 
 class Server:
     """Bound in the constructor, as `http.server` did: a busy port raises OSError
     before anything is printed, and port 0's choice is known at once."""
 
-    def __init__(self, app, host: str, port: int, *, token: str, verbose: bool = False):
+    def __init__(self, app, host: str, port: int, *, token: str, verbose: bool = False,
+                 assist: AssistService | None = None):
         import uvicorn
 
         family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -29,6 +32,8 @@ class Server:
             raise
         self.server_port = self.socket.getsockname()[1]
         self.token = token
+        #: The app's agentic actions, for a launcher that turns them on while it serves.
+        self.assist = assist
         self.app = app
         config = uvicorn.Config(app, log_level=logging.INFO if verbose else logging.WARNING,
                                 access_log=verbose, server_header=False, lifespan="off",

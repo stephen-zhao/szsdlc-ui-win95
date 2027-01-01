@@ -85,7 +85,9 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
     # -- reads ---------------------------------------------------------------
     @read("/api/meta", response_model=MetaResponse)
     def meta():
-        return send_json({**service.meta(), "agentic": assist.available, "agents": assist.places()})
+        pending = assist.pending  # first: if it ends while this is put together, the page asks once more
+        return send_json({**service.meta(), "agentic": assist.available, "agents": assist.places(),
+                          "agents_pending": pending})
 
     @read("/api/projects", response_model=ListProjectsResponse)
     def list_projects():

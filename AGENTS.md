@@ -71,8 +71,10 @@ and capture rather than discuss and forget.
      turns and applying are shared, so a new action adds none of them;
      `tests/test_assist_features.py` holds that. The page's window is its own.
    - **The page may name a target, never a host or a program.** Where an
-     action runs is in the file `--agent-config` names. Its window says which
-     computer will answer.
+     action runs is in the file `--agent-config` names, or in the desktop
+     app's `agents.toml`, which its tray opens and no request reads or writes.
+     Its window says which computer will answer, and sends that name along: when
+     another one would answer by then, nothing is sent.
    - **It proposes; a person applies.** A turn writes nothing. What the person
      reviewed becomes szsdlc operations on the server, under rule 3.
    - **What it may propose comes from the schema descriptor** (rule 1), as the
@@ -82,8 +84,9 @@ and capture rather than discuss and forget.
      computer can read it. A feature's instructions are fixed; what it works
      from is its `context`, sent with the message.
    - **Everything else works without it.** It is off unless `--agent` or
-     `--agent-config` is given, and needs the `agent` extra; ✦ is hidden when `/api/meta` says `agentic`
-     is false.
+     `--agent-config` is given, or the desktop app's `agents.toml` lists a
+     computer, and it needs the `agent` extra; ✦ is hidden when `/api/meta`
+     says `agentic` is false.
    - **Never handle credentials, and never require an API key.** Claude Code
      uses the login or key its own computer already has, as the person set it
      up. Do not ask for, read, store or pass on either, and add no sign-in of
@@ -123,8 +126,8 @@ These apply to new code now, and existing code moves to them gradually.
 - **Onion order, inside out:**
   1. **The core:** the model and services, with no IO-framework dependencies. Today the model is `errors`, `documents`, `locations`, `project`, `edits` and `registry` (they read and write projects through szsdlc), and the services are `services/`: what the viewer does, as plain Python.
   2. **The interfaces:** IO-touching code and interface types: `web/` (FastAPI, and its request and response types) and `export.py`.
-  3. **The composition root,** which wires the layers together: `server.py` (with `cli.py`, the command, and `desktop.py`, the app without a console, on top), and `agent.py`, which wires in the agent gateway.
-- **The agent gateway is a package of its own,** `src/agent_gateway`, meant to be shared with other tools and to leave this repository (WI-0089). It imports neither `szsdlc` nor `szsdlc_ui_win95`, and only the composition root imports it. The services define the assistant they need (`Assistant` in `services/assist.py`). `agent.py` loads it only when an agent is asked for, and `server.py` and `desktop.py` never import `agent.py`: the Windows app is bundled without the `agent` extra.
+  3. **The composition root,** which wires the layers together: `server.py` (with `cli.py`, the command, and `desktop.py`, the app without a console, on top), `agent.py`, which wires in the agent gateway, and `agent_setup.py`, which turns it on in the app while it runs.
+- **The agent gateway is a package of its own,** `src/agent_gateway`, meant to be shared with other tools and to leave this repository (WI-0089). It imports neither `szsdlc` nor `szsdlc_ui_win95`, and only the composition root imports it. The services define the assistant they need (`Assistant` in `services/assist.py`). `agent.py` loads it only when an agent is asked for, so a viewer without the `agent` extra runs, and a page never waits for the Agent SDK to load. The Windows app is bundled with the extra but never with Claude Code's own program (`windows/licences.py` stops such a build).
 - **A strict DAG between layers:** a layer imports only layers inside it.
 - **Inside a layer,** files are split by domain and may import one another.
 - **The check:** `tests/test_layers.py` holds these rules, and fails if anything outside `web/` imports FastAPI, Starlette, uvicorn or pydantic. `tests/test_agent_gateway_boundary.py` holds the gateway's side.
@@ -152,11 +155,12 @@ These apply to new code now, and existing code moves to them gradually.
 | `src/szsdlc_ui_win95/web/` | HTTP: the FastAPI routes (`app.py`), the wire model (`wire_model.py`), the mappers between HTTP and the service (`map_requests.py` in: the write guard, validation, service arguments; `map_responses.py` out: JSON and problems), the hardening middleware (`asgi.py`) and the uvicorn server (`server.py`) |
 | `src/szsdlc_ui_win95/server.py` | The composition root: the service, the web app and the server, wired together |
 | `src/szsdlc_ui_win95/agent.py` | `--agent`, `--agent-config` and `--agent-check`: joins the agent gateway to the services' `Assistant` |
-| `src/agent_gateway/` | Runs one turn of a locked-down Claude Code session, through the Agent SDK, that can only call proposal tools (`assistant.py`): on this computer (`runners.py`) or another over the system's `ssh` (`ssh.py`), as a config file lists them (`targets.py`). `checks.py` tries each for real |
+| `src/agent_gateway/` | Runs one turn of a locked-down Claude Code session, through the Agent SDK, that can only call proposal tools (`assistant.py`): through a program (`process.py`) on this computer (`runners.py`) or another over the system's `ssh` (`ssh.py`), as a config file lists them (`targets.py`). `checks.py` tries each for real |
 | `src/szsdlc_ui_win95/export.py` | The static snapshot |
 | `src/szsdlc_ui_win95/cli.py` | The `szsdlc-ui-win95` command |
 | `src/szsdlc_ui_win95/desktop.py` | The viewer as a desktop app: no console, one copy at a time |
-| `src/szsdlc_ui_win95/tray.py` | The desktop app's tray icon: Open, About, Quit |
+| `src/szsdlc_ui_win95/tray.py` | The desktop app's tray icon: Open, ✦ Agentic actions, About, Quit |
+| `src/szsdlc_ui_win95/agent_setup.py` | Agentic actions in the desktop app: the settings file and its template, and the check that turns them on |
 | `windows/` | What builds the Windows app: the PyInstaller spec (one folder: Python, szsdlc, the viewer, every licence) and the Inno Setup script that wraps it. Each says at its top how to run it |
 | `src/szsdlc_ui_win95/static/` | The frontend |
 | `tests/` | Fixture projects are built with szsdlc's own CLI, so they are always valid. `stub_claude.py` stands in for `claude`, so no test needs a model or a key |

@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import io
 import os
-import stat
-import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
 import yaml
 from szsdlc import cli as sz_cli
+
+from stub_program import make_program
 
 
 @pytest.fixture(autouse=True)
@@ -160,16 +160,9 @@ def refuse_tag(monkeypatch, tag: str) -> None:
 @pytest.fixture
 def claude(tmp_path, monkeypatch):
     """An executable `claude` that runs the stub, and the path of the log it writes."""
-    exe = tmp_path / ("claude.exe" if os.name == "nt" else "claude")
-    stub = Path(__file__).with_name("stub_claude.py")
-    if os.name == "nt":  # the Agent SDK runs no .cmd there, so the stub becomes a program, as pip makes one
-        scripts = pytest.importorskip("distlib.scripts")
-        (tmp_path / "source").mkdir()
-        (tmp_path / "source" / "claude.py").write_text("#!python\n" + stub.read_text(encoding="utf-8"), encoding="utf-8")
-        scripts.ScriptMaker(str(tmp_path / "source"), str(tmp_path)).make("claude.py")
-    else:
-        exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{stub}" "$@"\n', encoding="utf-8")
-        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    if os.name == "nt":
+        pytest.importorskip("distlib.scripts")
+    exe = make_program(tmp_path)
     log = tmp_path / "stub.json"
     monkeypatch.setenv("STUB_LOG", str(log))
     return exe, log

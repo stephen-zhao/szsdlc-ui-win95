@@ -236,7 +236,9 @@ szsdlc-ui-win95 --agent --agent-check  # try it for real first: what works, and 
   and the ID and title of each open item that could be a parent. No other
   item's text. Claude Code keeps its own transcript on that computer, as for
   any session.
-- **Not in the Windows app yet,** nor with `--read-only`.
+- **In the Windows app** they are [set up from its icon](#agentic-actions-in-the-windows-app)
+  instead, and need nothing more installed for SSH.
+- **Not with `--read-only`.**
 
 ### Claude Code on another computer
 
@@ -339,6 +341,35 @@ $f = "szsdlc-ui-win95-setup-X.Y.Z.exe"; (Get-FileHash $f).Hash -eq (Get-Content 
   command on your computer is a different version.
 - **If it does not start:** the log is
   `%LOCALAPPDATA%\szsdlc-ui-win95\viewer.log`.
+
+### Agentic actions in the Windows app
+
+[Agentic actions (✦)](#agentic-actions-) are off until you set them up. The app
+runs the Claude Code you already use, on another computer over SSH or on this
+one, with no API key. It does not bring Claude Code with it.
+
+1. **Get Claude Code ready where it will run:**
+   - **On another computer:** in a Command Prompt here, run `ssh buildbox` with
+     that computer's name. Accept its host key the first time. In that same
+     window, run `claude`, then `/login`. SSH has to connect without asking for
+     anything. If your key has a passphrase, start the **OpenSSH Authentication
+     Agent** service (it is off by default) and run `ssh-add` once.
+   - **On this computer:** install Claude Code's
+     [native program](https://code.claude.com/docs/en/setup). The one npm
+     installs is a script the app cannot use. Then run `claude`, and `/login`.
+2. **Say where:** right-click the viewer's icon beside the clock, and choose
+   **✦ Agentic actions → Settings…**. A file opens in Notepad with an example
+   for each case. Remove the `#` before the lines of one, change the names, and
+   save.
+3. **Choose ✦ Agentic actions → Check and turn on…**. It tries them for real,
+   with two short turns, then shows what worked, and how to fix what did not. If
+   everything worked, ✦ is on, and the viewer opens again to show it.
+
+They stay on after a restart or an upgrade. To change them, edit the settings
+and check again; a check that fails leaves them as they were. To turn them off,
+put the `#` back and check. The file is
+`%LOCALAPPDATA%\szsdlc-ui-win95\agents.toml`, and can hold
+[everything `--agent-config` can](#claude-code-on-another-computer).
 
 ## What it does
 

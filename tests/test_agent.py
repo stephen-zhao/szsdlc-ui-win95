@@ -185,12 +185,10 @@ def test_without_the_extra_it_says_what_to_install(monkeypatch, capsys):
 
 
 def test_a_viewer_without_the_option_loads_no_agent_code():
-    """A viewer-only install lacks the SDK, and the desktop app bundles neither."""
+    """A viewer-only install lacks the SDK, and the desktop app does not wait for it to show its page."""
     code = ("import sys, szsdlc_ui_win95.cli, szsdlc_ui_win95.desktop;"
             "print(sorted({'agent_gateway', 'claude_agent_sdk'} & set(sys.modules)))")
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout == "[]\n"
-    code = "import sys, szsdlc_ui_win95.desktop; print('szsdlc_ui_win95.agent' in sys.modules)"
-    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout == "False\n"
 
 
 class Served:

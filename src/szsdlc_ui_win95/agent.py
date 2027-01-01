@@ -1,13 +1,15 @@
-"""Wires the agent gateway into the viewer: part of the composition root, loaded only when an agent is asked for.
+"""Wires the agent gateway into the viewer: part of the composition root, for the command and the desktop app.
 
 The services define the assistant they need and the gateway knows nothing of the
-viewer, so this is where the two meet. It stays out of `server`, which the
-desktop app bundles without the `[agent]` extra.
+viewer, so this is where the two meet. The gateway and the Agent SDK are loaded
+only when an agent is asked for: a viewer without the `[agent]` extra has
+neither, and loading them takes a second.
 """
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,10 @@ HERE = "the viewer's computer"
 
 class AgentError(Exception):
     """An agent was asked for and cannot work here."""
+
+
+class NothingListed(AgentError):
+    """The config file has no computer in it, which is also how it says "none"."""
 
 
 class GatewayAssistant:
@@ -64,19 +70,15 @@ def connect(claude: str = "", config: str | None = None) -> GatewayAssistant:
     checked: only a turn, which costs, would tell (`check` runs some). They are
     its own business, never asked for, read or passed on here.
     """
-    try:
-        import claude_agent_sdk  # noqa: F401
+    _ensure_extra()
+    import agent_gateway
+    from agent_gateway.targets import find
 
-        import agent_gateway
-        from agent_gateway.targets import find
-    except ImportError as err:
-        raise AgentError(f"--agent needs the agent extra ({err}). Install it: "
-                         f"uv tool install '{EXTRA}', or pip install '{EXTRA}'.") from err
     if config is not None:
         try:
-            return GatewayAssistant(agent_gateway.load(Path(config).expanduser()))
-        except agent_gateway.ConfigError as err:
-            raise AgentError(f"--agent-config: {err}.") from err
+            return from_file(Path(config).expanduser())
+        except AgentError as err:
+            raise AgentError(f"--agent-config: {err}") from err
     path = find(claude) if claude else None
     if claude and path is None:
         raise AgentError(f"--agent {claude}: not a program that can be run. To serve a project and use the "
@@ -84,8 +86,31 @@ def connect(claude: str = "", config: str | None = None) -> GatewayAssistant:
     return GatewayAssistant(agent_gateway.Gateway({HERE: agent_gateway.Local(path, name=HERE)}))
 
 
-def check(assistant: GatewayAssistant) -> bool:
-    """`--agent-check`: try every computer for real, printing each step. True when all of them work."""
+def from_file(path: Path) -> GatewayAssistant:
+    """The assistant that a config file describes: the computers it may run on. Nothing is connected to."""
+    _ensure_extra()
     import agent_gateway
 
-    return agent_gateway.check(assistant.gateway)
+    try:
+        return GatewayAssistant(agent_gateway.load(path))
+    except agent_gateway.NoTarget as err:
+        raise NothingListed(f"{err}.") from err
+    except agent_gateway.ConfigError as err:
+        raise AgentError(f"{err}.") from err
+
+
+def _ensure_extra() -> None:
+    try:
+        import claude_agent_sdk  # noqa: F401
+
+        import agent_gateway  # noqa: F401
+    except ImportError as err:
+        raise AgentError(f"Agentic actions need the agent extra ({err}). Install it: "
+                         f"uv tool install '{EXTRA}', or pip install '{EXTRA}'.") from err
+
+
+def check(assistant: GatewayAssistant, say: Callable[[str], None] = print) -> bool:
+    """Try every computer for real, saying each step. True when all of them work."""
+    import agent_gateway
+
+    return agent_gateway.check(assistant.gateway, say)

@@ -31,7 +31,7 @@ from typing import Any
 
 from .assistant import Assistant
 from .contract import AssistantError, Feature, Turn
-from .runners import Local, Runner
+from .runners import Local, Runner, find_claude
 
 KINDS = {"local": {"kind", "claude", "directory"}, "ssh": {"kind", "host", "claude", "directory"}}
 
@@ -40,13 +40,17 @@ class ConfigError(Exception):
     """The targets cannot be used as written; the message says where and why."""
 
 
+class NoTarget(ConfigError):
+    """No target is listed at all."""
+
+
 class Gateway:
     """Runs a feature's turns on the target configured for it."""
 
     def __init__(self, targets: Mapping[str, Runner], default: str | None = None,
                  features: Mapping[str, str] | None = None, **limits: Any):
         if not targets:
-            raise ConfigError("there is no target: add a [targets.NAME] table")
+            raise NoTarget("there is no target: add a [targets.NAME] table")
         self.targets = dict(targets)
         self.default = default or next(iter(self.targets))
         self.features = dict(features or {})
@@ -71,7 +75,7 @@ class Gateway:
 def load(path: Path) -> Gateway:
     """The gateway a config file describes, or `ConfigError`. Nothing is connected to."""
     try:
-        config = tomllib.loads(path.read_text(encoding="utf-8"))
+        config = tomllib.loads(path.read_text(encoding="utf-8-sig"))  # Notepad may put a mark in front
     except (OSError, UnicodeDecodeError) as err:
         raise ConfigError(f"cannot be read: {getattr(err, 'strerror', None) or err}") from err
     except tomllib.TOMLDecodeError as err:
@@ -125,5 +129,13 @@ def _runner(name: str, table: Mapping[str, Any]) -> Runner:
 
 def find(program: str) -> str | None:
     """The full path of a program on this computer, named by path or as the PATH has it. None when there is none."""
-    found = shutil.which(os.path.expanduser(program))
+    found = find_claude() if program == "claude" else None
+    program = os.path.expanduser(program)
+    if found is None and os.path.dirname(program):
+        found = shutil.which(program)
+    elif found is None:
+        # Folder by folder: given only a name, Windows would search the current directory first, which somebody
+        # else may have filled. npm's script for `claude` is found too, and refused later with what to do.
+        folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(p)]
+        found = next(filter(None, (shutil.which(os.path.join(folder, program)) for folder in folders)), None)
     return str(Path(found).absolute()) if found else None

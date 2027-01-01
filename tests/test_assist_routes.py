@@ -12,7 +12,7 @@ from conftest import refuse_tag, szsdlc
 from szsdlc_ui_win95.project import Project
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import make_server
-from szsdlc_ui_win95.services import Turn, Unavailable
+from szsdlc_ui_win95.services import AssistService, Turn, Unavailable
 from szsdlc_ui_win95.web.map_requests import MAX_DRAFT
 from szsdlc_ui_win95.web.wire_model import AssistApplyResponse, AssistTurnResponse
 from test_assist import Scripted, drafted, item
@@ -66,6 +66,29 @@ def test_draft_reply_and_apply(project):
             assert set(answer) == set(model.model_validate(answer).model_dump()), model  # described as it is
 
 
+def test_a_name_that_is_out_of_date_is_a_409_and_sends_nothing(project):
+    with serving(project, drafted(item())) as (post, agent, _):
+        status, _, problem = post(REFINE, {"on": "an old name"})
+        assert status == 409 and "not on an old name" in problem["detail"] and not agent.asked
+        assert post(REFINE, {"on": "the test's computer"})[0] == 200
+
+
+def test_an_answer_put_together_while_they_are_turned_on_has_the_page_ask_again(project, monkeypatch):
+    with serving(project, assistant=None) as (_, _, server):
+        server.assist.pending = True
+        places = AssistService.places
+
+        def turned_on_meanwhile(self):
+            before = places(self)
+            self.use(Scripted())
+            self.pending = False
+            return before
+        monkeypatch.setattr(AssistService, "places", turned_on_meanwhile)
+        first = call(server, "GET", "/api/meta")[2]
+        assert (first["agentic"], first["agents_pending"]) == (False, True)
+        assert call(server, "GET", "/api/meta")[2]["agentic"]
+
+
 def test_a_reply_that_only_talks_has_no_draft(project):
     with serving(project, drafted(item()), Turn("s-1", "One piece of work.")) as (post, _, _server):
         post(REFINE, {})
@@ -101,12 +124,12 @@ def test_read_only_and_no_agent_are_refused_before_anything_is_read(project, opt
 
 
 @pytest.mark.parametrize("path, body", [
-    (REFINE, {"note": 3}), (REPLY, {}), (REPLY, {"message": "x", "draft": [item()]}),
+    (REFINE, {"note": 3}), (REFINE, {"on": 3}), (REPLY, {}), (REPLY, {"message": "x", "draft": [item()]}),
     (REPLY, {"message": " "}), (APPLY, {"draft": {"items": [item()]}}), (APPLY, {"expect": "h"}),
     (APPLY, {"expect": "h", "draft": {}}), (APPLY, {"expect": "h", "draft": {"items": [{"title": "no type"}]}}),
     (APPLY, {"expect": "h", "draft": {"items": [item(status="done")]}}), (APPLY, {"expect": "h", "draft": {"items": []}}),
     (APPLY, {"expect": "h", "draft": {"items": [item()], "ops": [{"op": "drop", "params": {"ref": "WI-0001"}}]}}),
-], ids=["note", "no-message", "bad-draft", "blank", "no-expect", "no-draft", "no-items", "no-type", "status", "empty",
+], ids=["note", "on", "no-message", "bad-draft", "blank", "no-expect", "no-draft", "no-items", "no-type", "status", "empty",
         "operations"])
 def test_a_bad_body_is_400(project, path, body):
     with serving(project, drafted(item())) as (post, _, _server):

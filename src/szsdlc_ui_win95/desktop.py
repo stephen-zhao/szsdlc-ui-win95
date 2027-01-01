@@ -12,6 +12,9 @@ Its files live in one per-user folder (`data_dir`):
 - `instance.json`: where the running copy is (`url`, `token`, `pid`), written
   once it is listening.
 - `viewer.log`: what a console would have shown.
+- `agents.toml`: where agentic actions (✦) run, in the form `--agent-config`
+  takes. They are off without it (`agent_setup.py`).
+- `agent-check.txt`: what the last check of them said.
 - `told.txt`: the last version mismatch the tray told of (`tray.py`).
 """
 
@@ -32,6 +35,7 @@ from pathlib import Path
 import szsdlc
 
 from . import __version__
+from .agent_setup import TURN_ON, AgentSetup
 from .registry import Registry
 from .server import Server, make_server
 from .tray import Tray
@@ -163,9 +167,9 @@ def wait_for(check, timeout: float):
 def listen(registry: Registry) -> Server:
     """A server on the usual port, or on any free one when that is taken."""
     try:
-        return make_server(registry, port=PORT, can_quit=True)
+        return make_server(registry, port=PORT, can_quit=True, turn_on=TURN_ON)
     except OSError:
-        return make_server(registry, port=0, can_quit=True)
+        return make_server(registry, port=0, can_quit=True, turn_on=TURN_ON)
 
 
 def show_running(folder: Path, browser: bool) -> int:
@@ -207,6 +211,8 @@ def serve(folder: Path, browser: bool) -> int:
     registry = Registry()
     registry.add_registered()
     server = listen(registry)
+    agents = AgentSetup(folder, server.assist)
+    agents.expect()
     # Off the main thread, which a tray icon needs for itself.
     thread = threading.Thread(target=server.serve_forever, name="server", daemon=True)
     thread.start()
@@ -217,7 +223,10 @@ def serve(folder: Path, browser: bool) -> int:
               f"{len(registry.projects)} project(s) at {here.url}")
         if browser:
             webbrowser.open(here.url)
-        Tray(here.url, server.stop, folder / "told.txt").run(thread)
+        tray = Tray(here.url, server.stop, folder / "told.txt", agents)
+        # After the page is up, which asks again until this is done: loading what they need takes a second.
+        threading.Thread(target=agents.start, name="agents", daemon=True).start()
+        tray.run(thread)
         thread.join()  # no tray, or it went away first
     except KeyboardInterrupt:
         pass

@@ -161,6 +161,71 @@ def test_refining_with_an_agent_in_a_real_browser(remote, claude, monkeypatch): 
         server.server_close()
 
 
+def test_agentic_actions_turned_on_moved_and_off_in_a_real_browser(project):
+    """The page follows what the desktop app does to them while it is open, and never names the wrong computer."""
+    from szsdlc_ui_win95.services import Unavailable
+    from test_assist import Scripted, drafted, item
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    old, new = Scripted(), Scripted(drafted(item()))
+    began, fail = threading.Event(), threading.Event()
+
+    class Slow(Scripted):
+        def turn(self, brief, message, session=None, cancel=None):
+            began.set()
+            while not (fail.wait(0.05) or cancel.is_set()):
+                pass
+            raise Unavailable("It did not answer", "Not logged in on old box.", fix="Log in there.")
+
+    slow = Slow()
+    old.where, new.where, slow.where = lambda feature: "old box", lambda feature: "new box", lambda feature: "old box"
+    registry = Registry()
+    registry.add(project)
+    server = make_server(registry, "127.0.0.1", 0)
+    assist = server.assist
+    assist.pending = True
+
+    def turn_on():
+        assist.use(old)
+        assist.pending = False
+
+    def turn_on_slow():
+        began.clear()
+        fail.clear()
+        assist.use(slow)
+
+    def wait_for_slow():
+        assert began.wait(20)
+
+    def ran(times):
+        assert (len(old.asked), len(new.asked)) == (0, times)
+
+    steps = {"turn on": turn_on, "move": lambda: assist.use(new), "move back": lambda: assist.use(old),
+             "turn on a slow one": turn_on_slow, "wait for the slow turn": wait_for_slow, "let it fail": fail.set,
+             "turn off": lambda: assist.use(None), "check that nothing ran": lambda: ran(0),
+             "check that it ran on the new box": lambda: ran(1), "check that nothing more ran": lambda: ran(1)}
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    script = Path(__file__).with_name("smoke_assist_moves.js")
+    done = []
+    with subprocess.Popen(["node", str(script), f"http://localhost:{server.server_port}/"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8") as node:
+        try:
+            for line in node.stdout:
+                done.append(line.strip().removeprefix("do "))
+                steps[done[-1]]()
+                node.stdin.write("done\n")
+                node.stdin.flush()
+            said = node.stderr.read()
+            assert node.wait(60) == 0, said
+        finally:
+            node.kill()
+            server.shutdown()
+            server.server_close()
+    assert set(done) == set(steps)
+
+
 def test_typed_text_survives_a_redraw_in_a_real_browser(project, monkeypatch):
     """Text in a field's editor and in + Tag, through every way the page is redrawn (WI-0107)."""
     if not _playwright_available():

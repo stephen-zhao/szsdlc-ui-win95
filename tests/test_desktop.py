@@ -13,6 +13,7 @@ import pytest
 from conftest import szsdlc
 from test_server import call
 from szsdlc_ui_win95 import desktop
+from szsdlc_ui_win95.agent_setup import settings_file
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import make_server
 
@@ -138,6 +139,47 @@ def test_a_taken_port_falls_back_to_a_free_one(monkeypatch):
         second.server_close()
     finally:
         first.server_close()
+
+
+def meta(found) -> dict:
+    with desktop._local.open(f"{found.url}api/meta", timeout=10) as r:
+        return json.load(r)
+
+
+def test_agentic_actions_are_on_when_its_file_says_where(folder, claude, request, monkeypatch):
+    pytest.importorskip("claude_agent_sdk")
+    program, _ = claude
+    settings_file(folder).write_text(f"[targets.'a test computer']\nkind = 'local'\nclaude = '{program}'\n",
+                                           encoding="utf-8")
+    began, seen = threading.Event(), []
+    start = desktop.AgentSetup.start
+    monkeypatch.setattr(desktop.AgentSetup, "start", lambda self: began.wait(20) and start(self))
+    found, _, _ = request.getfixturevalue("running")
+    first = meta(found)  # what the page the app opens is told, before they are on
+    assert (first["agentic"], first["agents_pending"]) == (False, True)
+    began.set()
+    assert desktop.wait_for(lambda: seen.append(meta(found)) or not seen[-1]["agents_pending"], 20)
+    assert seen[-1]["agents"] == {"refine": "a test computer"}
+
+
+def test_without_that_file_they_are_off(running):
+    found, _, _ = running
+    assert meta(found)["agentic"] is False and meta(found)["agents_pending"] is False
+    draft = desktop.urllib.request.Request(f"{found.url}api/p/x/assist/s/reply", data=b'{"message": "x"}', headers={
+        "X-Viewer-Token": found.token, "Content-Type": "application/json"})
+    with pytest.raises(desktop.urllib.error.HTTPError) as refused:
+        desktop._local.open(draft, timeout=10)
+    said = refused.value.read().decode()
+    assert refused.value.code == 403 and "icon beside the clock" in said and "--agent" not in said
+
+
+def test_a_wrong_file_leaves_them_off_and_the_viewer_running(folder, request, capfd):
+    pytest.importorskip("claude_agent_sdk")
+    settings_file(folder).write_text("[targets.box]\nkind = 'ssh'\n", encoding="utf-8")
+    found, _, _ = request.getfixturevalue("running")
+    said: list[str] = []
+    assert desktop.wait_for(lambda: said.append(capfd.readouterr().err) or "needs a host" in "".join(said), 20)
+    assert desktop.wait_for(lambda: not meta(found)["agents_pending"], 20) and meta(found)["agentic"] is False
 
 
 def test_without_a_console_output_goes_to_the_log(folder, monkeypatch):

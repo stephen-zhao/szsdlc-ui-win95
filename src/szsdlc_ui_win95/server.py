@@ -23,7 +23,7 @@ Routes (every project route is scoped by project id):
     POST /api/p/<id>/entities/<ref>/tag  {expect, tags}  szsdlc tag (and /untag)
     POST /api/p/<id>/capture  {text, type?}  szsdlc capture: a thought into an intake type
     POST /api/p/<id>/entities/<ref>/refine  {expect, into, title?, parent?}  szsdlc refine, then link to a parent
-    POST /api/p/<id>/entities/<ref>/assist/<feature>  {note?, draft?}  an agent drafts; writes nothing
+    POST /api/p/<id>/entities/<ref>/assist/<feature>  {note?, draft?, on?}  an agent drafts; writes nothing
     POST /api/p/<id>/assist/<session>/reply  {message, draft?}  ask for a change to that draft
     POST /api/p/<id>/entities/<ref>/assist/<feature>/apply  {expect, draft}  apply the reviewed draft
     POST /api/p/<id>/send                szsdlc sync, once: send unsent changes
@@ -73,17 +73,20 @@ def meta() -> dict:
 def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8095, *,
                 allow_open: bool = True, read_only: bool = False, verbose: bool = False,
                 assistant: Assistant | None = None, features: Iterable[Feature] = FEATURES,
-                can_quit: bool = False) -> Server:
+                can_quit: bool = False, turn_on: str = "Restart it with --agent.") -> Server:
     """A configured server, not yet serving. Port 0 picks a free port.
 
-    Without an `assistant`, no agentic action. `can_quit` adds `POST /api/quit`,
+    Without an `assistant`, no agentic action until the server's `assist` is
+    given one to `use`; `turn_on` tells a person how. `can_quit` adds `POST /api/quit`,
     for a launcher with no console to stop it from.
     """
     token = secrets.token_urlsafe(24)
     service = ViewerService(registry, allow_open=allow_open, read_only=read_only)
     server: Server
-    app = create_app(service, AssistService(service, assistant, features), token=token,
+    assist = AssistService(service, assistant, features, turn_on)
+    app = create_app(service, assist, token=token,
                      allowed_hosts=frozenset({"127.0.0.1", "localhost", "::1", host}),
                      on_quit=(lambda: server.stop()) if can_quit else None)
-    server = Server(app, host, port, token=token, verbose=verbose or bool(os.environ.get("SZUI_LOG")))
+    server = Server(app, host, port, token=token, verbose=verbose or bool(os.environ.get("SZUI_LOG")),
+                    assist=assist)
     return server

@@ -106,6 +106,8 @@ class _Conversation:
     pid: str
     feature: Feature
     ref: str
+    #: Who drafts in it. Its session is theirs, so another assistant cannot go on with it.
+    assistant: Assistant
     #: The context the agent was last given. It is given again once the project says something else.
     context: str = ""
     #: Held while a message is being answered: a session has one writer at a time.
@@ -115,9 +117,14 @@ class _Conversation:
 class AssistService:
     """Has things drafted by an injected `Assistant`, and applies what a person reviewed."""
 
-    def __init__(self, viewer: ViewerService, assistant: Assistant | None = None, features: Iterable[Feature] = ()):
+    def __init__(self, viewer: ViewerService, assistant: Assistant | None = None, features: Iterable[Feature] = (),
+                 turn_on: str = "Restart it with --agent."):
         self.viewer = viewer
         self.assistant = assistant
+        #: How a person turns agentic actions on, where they are off.
+        self.turn_on = turn_on
+        #: Whether a launcher is still turning them on, so a page that loads meanwhile asks again.
+        self.pending = False
         self.features = {f.name: f for f in features}
         self._sessions: OrderedDict[str, _Conversation] = OrderedDict()
         self._lock = threading.Lock()
@@ -128,29 +135,46 @@ class AssistService:
 
     def places(self) -> dict[str, str]:
         """By feature, the name of the computer that answers for it. Empty when none can be used."""
-        return {name: self.assistant.where(name) for name in self.features} if self.available else {}
+        assistant = None if self.viewer.read_only else self.assistant
+        return {name: assistant.where(name) for name in self.features} if assistant else {}
+
+    def use(self, assistant: Assistant | None) -> None:
+        """Draft with `assistant` from now on, or not at all when it is None.
+
+        A turn under way ends as it would have. The open conversations are
+        forgotten, and a page goes on from its draft in a new one.
+        """
+        with self._lock:
+            self.assistant = assistant
+            self._sessions.clear()
 
     # -- the operations ---------------------------------------------------------
     def start(self, pid: str, feature: str, ref: str, *, note: str | None = None,
-              draft: Mapping[str, Any] | None = None, cancel: threading.Event | None = None) -> dict:
+              draft: Mapping[str, Any] | None = None, on: str | None = None,
+              cancel: threading.Event | None = None) -> dict:
         """A draft about `ref`, in a new conversation, with the person's `note` to steer it.
 
         `draft` is one they already have, from a conversation that is gone, to go on from.
+        `on` is the computer they were told answers. When another one does by now, nothing is
+        sent to it. A reply needs no such check: only who began a conversation goes on with it.
         """
-        self.ensure_available()
+        assistant = self.ensure_available()
         contract = self._feature(feature)
+        if on is not None and on != (now := assistant.where(feature)):
+            raise Conflict("It runs somewhere else now", f"This now runs on {now}, not on {on}. Nothing was sent.",
+                           fix="Try again to send it there.")
         message = (note or "").strip() or contract.opening
-        return self._turn(_Conversation(pid, contract, ref), message + _as_edited(draft), cancel=cancel)
+        return self._turn(_Conversation(pid, contract, ref, assistant), message + _as_edited(draft), cancel=cancel)
 
     def reply(self, pid: str, session: str, message: str, *, draft: Mapping[str, Any] | None = None,
               cancel: threading.Event | None = None) -> dict:
         """Continue a draft. `draft` is it as the person has edited it, so their edits are kept."""
-        self.ensure_available()
+        assistant = self.ensure_available()
         if not message.strip():
             raise Invalid("Nothing to say", "Write what should change.")
         with self._lock:
             known = self._sessions.get(session)
-            if known is None or known.pid != pid:
+            if known is None or known.pid != pid or known.assistant is not assistant:
                 raise NotFound("No such draft", "This draft is no longer open here.", fix="Start a new draft.")
         if not known.turn.acquire(timeout=BUSY_WAIT):
             raise Conflict("Still working", "The last message is still being answered.", fix="Try again in a moment.")
@@ -178,12 +202,14 @@ class AssistService:
         return out
 
     # -- one turn ---------------------------------------------------------------
-    def ensure_available(self) -> None:
-        """Refused when nothing may be edited, or when no agent was configured."""
+    def ensure_available(self) -> Assistant:
+        """The assistant to use. Refused when nothing may be edited, or when no agent was configured."""
         self.viewer.ensure_can_edit()
-        if self.assistant is None:
-            raise Forbidden("Agentic actions are not configured", "This viewer was started without an agent.",
-                            fix="Restart it with --agent.")
+        assistant = self.assistant
+        if assistant is None:
+            raise Forbidden("Agentic actions are not configured", "This viewer has no agent to use.",
+                            fix=self.turn_on)
+        return assistant
 
     def _feature(self, name: str) -> Feature:
         if name not in self.features:
@@ -200,7 +226,7 @@ class AssistService:
         about_now = contract.context(schema, rows, entity)
         told = session is not None and about.context == about_now
         brief = Brief(contract.name, contract.instructions, contract.tool(schema, rows), "" if told else about_now)
-        turn = self.assistant.turn(brief, message, session, cancel)
+        turn = about.assistant.turn(brief, message, session, cancel)
         about.context = about_now
         if session is None and not turn.proposals and not turn.text.strip():
             raise Unavailable("No draft came back", "The agent ended its turn without an answer.", fix="Try again.")

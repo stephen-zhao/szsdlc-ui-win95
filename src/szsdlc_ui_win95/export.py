@@ -21,7 +21,8 @@ VENDOR = ("marked.umd.js", "purify.min.js")
 def snapshot(registry: Registry) -> dict:
     return {
         "generated_at": _dt.date.today().isoformat(),
-        "meta": {**meta(), "readonly": True, "agentic": False, "agents": {}},  # a snapshot cannot be edited
+        "meta": {**meta(), "readonly": True, "agentic": False, "agents": {},
+                 "agents_pending": False},  # a snapshot cannot be edited
         "projects": [registry.summary(pid, p, public=True) for pid, p in registry.projects.items()],
         "data": {pid: p.snapshot() for pid, p in registry.projects.items()},
     }

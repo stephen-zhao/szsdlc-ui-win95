@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: >-
           uv run --extra windows --extra agent --with distlib
-          pytest tests/test_agent.py tests/test_agent_gateway_*.py -rs
+          pytest tests/test_agent.py tests/test_agent_setup.py tests/test_agent_gateway_*.py -rs
 
   installer:
     name: setup program
@@ -89,7 +89,7 @@ jobs:
       # The latest szsdlc, not the locked one: the app should match the szsdlc
       # command people have, and says so when it does not.
       - name: Install what the app is built from
-        run: uv sync --no-dev --extra windows --group installer --upgrade-package zhaostephen-szsdlc
+        run: uv sync --no-dev --extra windows --extra agent --group installer --upgrade-package zhaostephen-szsdlc
 
       - name: Build the app
         id: build
@@ -107,8 +107,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "SETUP=dist\szsdlc-ui-win95-setup-$version.exe" >> $env:GITHUB_ENV
 
+      # distlib makes the tests' stand-in for Claude Code a program, for a turn in the installed app.
       - name: Install, run, upgrade, quit and uninstall it
-        run: uv run --no-sync python windows/smoke.py $env:SETUP
+        run: uv run --no-sync --with distlib python windows/smoke.py $env:SETUP
 
       - name: Upload the setup program
         uses: actions/upload-artifact@v4

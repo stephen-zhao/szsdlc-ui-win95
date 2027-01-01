@@ -61,6 +61,16 @@ def collect(carried: dict[str, metadata.Distribution]) -> list[tuple[str, str]]:
     return datas
 
 
+def leave_out_claude(names: list[str]) -> None:
+    """Stop the build when Claude Code's own program gets in: the app runs the one a person installed.
+
+    It is ten times the size of the app, and is Anthropic's to hand out.
+    """
+    found = [name for name in names if re.split(r"[/\\]", name)[-1].lower() in ("claude", "claude.exe")]
+    if found:
+        raise SystemExit(f"bundle: Claude Code's own program must not be in it: {', '.join(found)}")
+
+
 def check(modules: list[str], carried: dict[str, metadata.Distribution]) -> None:
     """Stop the build when it bundles a package whose licence it does not carry."""
     owners = metadata.packages_distributions()
