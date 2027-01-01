@@ -116,6 +116,10 @@ class AgentSetup:
         except NothingListed:
             return None
 
+    def expect(self) -> None:
+        """Before the page can load: say that `start` is to come, when there is something to turn on."""
+        self.assist.pending = self.settings.is_file()
+
     def start(self) -> None:
         """At launch: turn them on as the file says, without a check, which would cost turns every time.
 
@@ -129,6 +133,8 @@ class AgentSetup:
             self.on_change(f"Agentic actions are off. {self.settings.name}: {err}")
         else:
             self.on_change(None)
+        finally:
+            self.assist.pending = False
 
     def edit(self) -> None:
         """Open the file, made from the template when there is none."""

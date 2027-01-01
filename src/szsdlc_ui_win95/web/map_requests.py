@@ -161,7 +161,7 @@ def review_leave_args(body: dict) -> dict:
 def assist_start_args(body: dict) -> dict:
     """The body that starts a draft as the service's keyword arguments."""
     asked = validated(AssistStartRequest, body)
-    return {"note": asked.note, "draft": asked.draft}
+    return {"note": asked.note, "draft": asked.draft, "on": asked.on}
 
 
 def assist_reply_args(body: dict) -> dict:

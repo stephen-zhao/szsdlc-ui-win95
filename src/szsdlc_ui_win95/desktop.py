@@ -211,6 +211,8 @@ def serve(folder: Path, browser: bool) -> int:
     registry = Registry()
     registry.add_registered()
     server = listen(registry)
+    agents = AgentSetup(folder, server.assist)
+    agents.expect()
     # Off the main thread, which a tray icon needs for itself.
     thread = threading.Thread(target=server.serve_forever, name="server", daemon=True)
     thread.start()
@@ -221,9 +223,8 @@ def serve(folder: Path, browser: bool) -> int:
               f"{len(registry.projects)} project(s) at {here.url}")
         if browser:
             webbrowser.open(here.url)
-        agents = AgentSetup(folder, server.assist)
         tray = Tray(here.url, server.stop, folder / "told.txt", agents)
-        # After the page is up: loading what they need takes a second.
+        # After the page is up, which asks again until this is done: loading what they need takes a second.
         threading.Thread(target=agents.start, name="agents", daemon=True).start()
         tray.run(thread)
         thread.join()  # no tray, or it went away first

@@ -29,6 +29,8 @@ class MetaResponse(BaseModel):
     agentic: bool
     #: By agentic action, the name of the computer that answers for it. Empty when none can be used.
     agents: dict[str, str]
+    #: Whether they are still being turned on, as the desktop app does after it starts: ask again in a moment.
+    agents_pending: bool
 
 
 class ListProjectsResponse(RootModel[list[ProjectSummary]]):
@@ -256,6 +258,8 @@ class AssistStartRequest(BaseModel):
     note: StrictStr | None = None
     #: A draft to go on from, when the conversation it came from is gone.
     draft: dict[str, Any] | None = None
+    #: The computer the person was told answers, as `agents` named it. Refused with 409 when it is another by now.
+    on: StrictStr | None = None
 
 
 class AssistReplyRequest(BaseModel):

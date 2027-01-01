@@ -73,7 +73,8 @@ and capture rather than discuss and forget.
    - **The page may name a target, never a host or a program.** Where an
      action runs is in the file `--agent-config` names, or in the desktop
      app's `agents.toml`, which its tray opens and no request reads or writes.
-     Its window says which computer will answer.
+     Its window says which computer will answer, and sends that name along: when
+     another one would answer by then, nothing is sent.
    - **It proposes; a person applies.** A turn writes nothing. What the person
      reviewed becomes szsdlc operations on the server, under rule 3.
    - **What it may propose comes from the schema descriptor** (rule 1), as the

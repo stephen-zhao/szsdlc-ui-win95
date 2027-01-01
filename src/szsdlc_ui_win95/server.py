@@ -23,7 +23,7 @@ Routes (every project route is scoped by project id):
     POST /api/p/<id>/entities/<ref>/tag  {expect, tags}  szsdlc tag (and /untag)
     POST /api/p/<id>/capture  {text, type?}  szsdlc capture: a thought into an intake type
     POST /api/p/<id>/entities/<ref>/refine  {expect, into, title?, parent?}  szsdlc refine, then link to a parent
-    POST /api/p/<id>/entities/<ref>/assist/<feature>  {note?, draft?}  an agent drafts; writes nothing
+    POST /api/p/<id>/entities/<ref>/assist/<feature>  {note?, draft?, on?}  an agent drafts; writes nothing
     POST /api/p/<id>/assist/<session>/reply  {message, draft?}  ask for a change to that draft
     POST /api/p/<id>/entities/<ref>/assist/<feature>/apply  {expect, draft}  apply the reviewed draft
     POST /api/p/<id>/send                szsdlc sync, once: send unsent changes

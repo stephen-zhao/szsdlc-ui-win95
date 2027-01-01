@@ -448,6 +448,14 @@ def test_actions_can_be_turned_on_moved_and_off_in_a_running_viewer(project):
         svc.start("proj", "refine", "IDEA-0001")
 
 
+def test_nothing_is_sent_to_a_computer_the_person_was_not_told_of(project):
+    svc, agent = service(project, drafted(item()))
+    with pytest.raises(Conflict, match="not on an old name. Nothing was sent"):
+        svc.start("proj", "refine", "IDEA-0001", on="an old name")
+    assert not agent.asked
+    assert svc.start("proj", "refine", "IDEA-0001", on="the test's computer")["draft"]
+
+
 def test_a_turn_under_way_ends_with_the_assistant_it_began_with(project):
     svc, first = service(project)
     second = Scripted()

@@ -123,6 +123,8 @@ class AssistService:
         self.assistant = assistant
         #: How a person turns agentic actions on, where they are off.
         self.turn_on = turn_on
+        #: Whether a launcher is still turning them on, so a page that loads meanwhile asks again.
+        self.pending = False
         self.features = {f.name: f for f in features}
         self._sessions: OrderedDict[str, _Conversation] = OrderedDict()
         self._lock = threading.Lock()
@@ -148,13 +150,19 @@ class AssistService:
 
     # -- the operations ---------------------------------------------------------
     def start(self, pid: str, feature: str, ref: str, *, note: str | None = None,
-              draft: Mapping[str, Any] | None = None, cancel: threading.Event | None = None) -> dict:
+              draft: Mapping[str, Any] | None = None, on: str | None = None,
+              cancel: threading.Event | None = None) -> dict:
         """A draft about `ref`, in a new conversation, with the person's `note` to steer it.
 
         `draft` is one they already have, from a conversation that is gone, to go on from.
+        `on` is the computer they were told answers. When another one does by now, nothing is
+        sent to it. A reply needs no such check: only who began a conversation goes on with it.
         """
         assistant = self.ensure_available()
         contract = self._feature(feature)
+        if on is not None and on != (now := assistant.where(feature)):
+            raise Conflict("It runs somewhere else now", f"This now runs on {now}, not on {on}. Nothing was sent.",
+                           fix="Try again to send it there.")
         message = (note or "").strip() or contract.opening
         return self._turn(_Conversation(pid, contract, ref, assistant), message + _as_edited(draft), cancel=cancel)
 

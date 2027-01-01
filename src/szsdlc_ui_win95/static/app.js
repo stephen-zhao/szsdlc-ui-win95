@@ -1559,7 +1559,7 @@
     if (!canAssist(r)) return null;
     const pid = S.pid, ref = r.id, types = refineTypes();
     const from = winOf(src) || explorerFor(src);
-    const where = META.agents.refine;  // the computer that answers, by the name the viewer was given for it
+    let where = META.agents.refine;  // the computer that answers, by the name the viewer was given for it
     let waiting = null;  // the turn being waited for: { abort, timer }
     const w = openWindow({ key: 'assist:' + ref, title: `✦ Refine ${ref}`, icon: typeIcon(typeOf(r)), width: 680, height: 580, status: true, onclose: () => settle() });
     if (w.reused) return w;
@@ -1584,8 +1584,8 @@
     w.body.append(h('div', { class: 'assist' }, msg, main, ask,
       h('div', { class: 'row end' }, bSay, bApply, bCancel)));
 
-    function show(problem, fix) {
-      msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
+    function show(problem, fix, kind = 'error') {
+      msg.replaceChildren(icon(kind), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
       msg.hidden = false;
     }
     function paint() {
@@ -1685,20 +1685,23 @@
       let out = null, failed = null;
       try {
         const draft = d.items.length ? { items: d.items } : null;
-        const start = () => hub.assist(pid, ref, 'refine', { note: text || null, draft }, mine.abort.signal);
+        // With the name on screen: the viewer sends nothing when another computer would answer.
+        const start = () => hub.assist(pid, ref, 'refine', { note: text || null, draft, on: where }, mine.abort.signal);
         out = !session ? await start() : await hub.assistReply(pid, session, { message: text, draft }, mine.abort.signal).catch((err) => {
           if (err.status !== 404) throw err;
           return start();  // the viewer restarted, or let the conversation go: a new one goes on from this draft
         });
       } catch (err) { failed = err; }
+      if (failed?.status === 409) await checkMeta();
       if (waiting !== mine) return;  // stopped, or the window was closed
       settle();
       if (failed) {
-        show(String(failed.message || failed), failed.fix);
+        if (!w.agentsChanged()) show(String(failed.message || failed), failed.fix);
         paint(); focusSay();
         return;
       }
       d.session = out.session;
+      w.agentsChanged();
       if (text) d.log.push({ mine: true, text });
       if (out.text.trim()) d.log.push({ text: out.text });
       // An answer that only talked leaves the draft, and what it was drafted from, as they are.
@@ -1712,6 +1715,17 @@
       main.scrollTop = session && last ? last.offsetTop - log.firstChild.offsetTop : 0;
       focusSay();
     }
+    // The name on screen follows the computer that answers, and says so: what to write can depend on it.
+    // A turn under way ends where it began, so its name stays until then.
+    w.agentsChanged = () => {
+      const now = META.agents?.refine;
+      if (waiting || !now || now === where) return false;
+      show(`This now runs on ${now}, not on ${where}. What you send next goes there.`, null, 'warn');
+      where = now;
+      paintLog();
+      paint();
+      return true;
+    };
     // Back to the message box after a turn, unless the person has gone on to something else meanwhile.
     function focusSay() {
       const at = document.activeElement;
@@ -3386,7 +3400,28 @@
     refreshProjectsWindow();
   }
 
+  // Whether ✦ can be used, and on which computer, can change while the page is open: the desktop app turns it on
+  // just after it opens the page, and from its tray at any time.
+  let metaAsked = 0;
+  async function checkMeta() {
+    const mine = ++metaAsked;
+    const now = await hub.meta().catch(() => null);
+    if (mine !== metaAsked) return;  // a later answer is on its way
+    if (now) {
+      const agents = (m) => JSON.stringify([!!m.agentic, m.agents || {}]);
+      const changed = agents(now) !== agents(META);
+      META = now;
+      if (changed) {
+        for (const w of WM.list) w.agentsChanged?.();
+        if (!pendingApply) whenIdle(() => { for (const w of WM.list) w.redraw?.(); });  // one waiting redraws them all
+      }
+    }
+    askMetaAgain();
+  }
+  function askMetaAgain() { if (META.agents_pending) setTimeout(checkMeta, 500); }
+
   async function runRefresh(kind, { replace = false } = {}) {
+    checkMeta();
     const pid = S?.pid;
     if (!pid) return { ok: true };
     const manual = kind === 'manual';
@@ -3431,7 +3466,10 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'F5' && !SNAP && S) { e.preventDefault(); refreshProject(); }
   });
-  if (scheduler) document.addEventListener('visibilitychange', () => scheduler.setVisible(!document.hidden));
+  if (scheduler) {
+    document.addEventListener('visibilitychange', () => scheduler.setVisible(!document.hidden));
+    addEventListener('focus', () => { if (booted) checkMeta(); });
+  }
   function buildSwitcher() {
     const sw = document.getElementById('switcher');
     sw.addEventListener('click', (e) => {
@@ -3524,6 +3562,7 @@
       messageBox({ kind: 'error', title: 'szsdlc Viewer', text: ['The viewer could not reach its local service.', String(err.message || err)] });
       return;
     }
+    askMetaAgain();
     buildTray();
     if (!PROJECTS.length) { openProjects(); return; }
     const want = parseHash();

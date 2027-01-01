@@ -9,6 +9,7 @@ import threading
 
 from ..services import AssistService
 
+
 class Server:
     """Bound in the constructor, as `http.server` did: a busy port raises OSError
     before anything is printed, and port 0's choice is known at once."""

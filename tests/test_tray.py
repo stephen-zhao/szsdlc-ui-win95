@@ -253,6 +253,9 @@ def test_the_real_menu_on_windows(server, tmp_path, monkeypatch):
     tr = tray.Tray("http://here/", stop.set, tmp_path / "told", agents)
     done: list = []
 
+    def wait_until(true) -> bool:
+        return any(true() or threading.Event().wait(0.05) for _ in range(100))
+
     def drive():
         try:
             for _ in range(500):
@@ -271,6 +274,25 @@ def test_the_real_menu_on_windows(server, tmp_path, monkeypatch):
             agents.state = "On: the build box"
             agents.on_change("Agentic actions are off")
             assert items(user32.GetSubMenu(icon._menu_handle[0], 1))[0] == "On: the build box"
+            # A check that ends while the menu is open: pystray then replaces the menu under it.
+            from pystray._util import win32
+            user32.FindWindowW.argtypes, user32.FindWindowW.restype = [wintypes.LPCWSTR] * 2, wintypes.HWND
+            user32.PostMessageW(wintypes.HWND(icon._hwnd), win32.WM_NOTIFY, 0, win32.WM_RBUTTONUP)
+            assert wait_until(lambda: user32.FindWindowW("#32768", None)), "the menu did not open"
+            agents.state = "Off"
+            agents.on_change(None)
+            for _ in range(2):
+                user32.keybd_event(0x1B, 0, 0, 0)
+                user32.keybd_event(0x1B, 0, 2, 0)
+                threading.Event().wait(0.3)
+            assert wait_until(lambda: not user32.FindWindowW("#32768", None)), "the menu did not close"
+            user32.PostMessageW(wintypes.HWND(icon._hwnd), win32.WM_NOTIFY, 0, win32.WM_RBUTTONUP)
+            assert wait_until(lambda: user32.FindWindowW("#32768", None)), "the menu did not open again"
+            assert items(user32.GetSubMenu(icon._menu_handle[0], 1))[0] == "Off"
+            user32.keybd_event(0x1B, 0, 0, 0)
+            user32.keybd_event(0x1B, 0, 2, 0)
+            assert wait_until(lambda: not user32.FindWindowW("#32768", None))
+            assert agents.did == ["edit", "check"], "nothing was chosen by it"
             done.append(None)
         except BaseException as err:  # noqa: BLE001 - told on the test's own thread
             done.append(err)

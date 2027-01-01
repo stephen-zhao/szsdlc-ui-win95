@@ -58,6 +58,16 @@ def test_on_windows_only_a_native_program_and_never_the_current_directory(comput
     assert runners.find_claude(windows=True) == str(npm / "claude.exe")
 
 
+def test_the_name_alone_never_finds_a_program_in_the_current_directory(monkeypatch):
+    """What Windows' own search finds first, when no Claude Code is installed."""
+    from agent_gateway import targets
+
+    monkeypatch.setattr(targets, "find_claude", lambda: None)
+    for found, used in (("here/claude.exe", False), ("npm/claude.cmd", True), (None, False)):
+        monkeypatch.setattr(targets.shutil, "which", lambda program: found)
+        assert (targets.find("claude") is not None) is used, found
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the places are a Mac's and Linux's")
 def test_elsewhere_the_path_and_then_where_the_installers_put_it(computer):
     local = program(computer / "home/.local/bin/claude")  # a desktop app's PATH often lacks it
