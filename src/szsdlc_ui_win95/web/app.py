@@ -16,15 +16,17 @@ from fastapi.concurrency import run_in_threadpool
 from .. import __version__
 from ..services import AssistService, ServiceError, ViewerService
 from .asgi import Harden
-from .map_requests import (MAX_DRAFT, assist_apply_args, assist_reply_args, assist_start_args, body_schema,
-                           capture_args, drop_args, open_project_args, query, refine_args, refresh_args,
-                           schedule_args, set_args, tag_args, write_guard)
+from .map_requests import (MAX_DRAFT, assign_args, assist_apply_args, assist_reply_args, assist_start_args,
+                           body_schema, capture_args, drop_args, open_project_args, query, refine_args, refresh_args,
+                           review_claim_args, review_leave_args, review_update_args, review_verdict_args,
+                           schedule_args, set_args, tag_args, unassign_args, write_guard)
 from .map_responses import Refused, problem, refusal, send, send_json
-from .wire_model import (AssistApplyRequest, AssistApplyResponse, AssistReplyRequest, AssistStartRequest,
-                         AssistTurnResponse, CaptureRequest, ChangesResponse, DropRequest, EditResponse,
+from .wire_model import (AssignRequest, AssistApplyRequest, AssistApplyResponse, AssistReplyRequest,
+                         AssistStartRequest, AssistTurnResponse, CaptureRequest, ChangesResponse, DropRequest, EditResponse,
                          FindingsResponse, ListProjectsResponse, ListSkippedProjectsResponse, MetaResponse,
                          OpenProjectRequest, OpenProjectResponse, QuitResponse, RefineRequest, RefineResponse,
-                         RefreshRequest, RefreshResponse, ScheduleRequest, SendResponse, SetRequest, TagRequest)
+                         RefreshRequest, RefreshResponse, ReviewClaimRequest, ReviewLeaveRequest, ReviewUpdateRequest,
+                         ReviewVerdictRequest, ScheduleRequest, SendResponse, SetRequest, TagRequest, UnassignRequest)
 
 STATIC = Path(str(resources.files("szsdlc_ui_win95") / "static")).resolve()
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
@@ -190,6 +192,49 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
         service.ensure_can_edit()
         service.known(pid)
         return send_json(service.schedule(pid, ref, **schedule_args(body)))
+
+    # Who has it and who reviews it. szsdlc sends these itself, at once.
+    @app.post("/api/p/{pid}/entities/{ref}/assign", response_model=EditResponse,
+              openapi_extra=body_schema(AssignRequest))
+    def assign(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.assign(pid, ref, **assign_args(body)))
+
+    @app.post("/api/p/{pid}/entities/{ref}/unassign", response_model=EditResponse,
+              openapi_extra=body_schema(UnassignRequest))
+    def unassign(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.unassign(pid, ref, **unassign_args(body)))
+
+    @app.post("/api/p/{pid}/entities/{ref}/review/claim", response_model=EditResponse,
+              openapi_extra=body_schema(ReviewClaimRequest))
+    def review_claim(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.review_claim(pid, ref, **review_claim_args(body)))
+
+    @app.post("/api/p/{pid}/entities/{ref}/review/verdict", response_model=EditResponse,
+              openapi_extra=body_schema(ReviewVerdictRequest))
+    def review_verdict(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.review_verdict(pid, ref, **review_verdict_args(body)))
+
+    @app.post("/api/p/{pid}/entities/{ref}/review/update", response_model=EditResponse,
+              openapi_extra=body_schema(ReviewUpdateRequest))
+    def review_update(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.review_update(pid, ref, **review_update_args(body)))
+
+    @app.post("/api/p/{pid}/entities/{ref}/review/leave", response_model=EditResponse,
+              openapi_extra=body_schema(ReviewLeaveRequest))
+    def review_leave(pid: str, ref: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.review_leave(pid, ref, **review_leave_args(body)))
 
     # Agentic work (✦): an agent drafts, a person reviews, and only apply writes.
     # Refused first when read-only or when no agent is configured.

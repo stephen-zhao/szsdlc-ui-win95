@@ -207,6 +207,35 @@ class ViewerService:
                                                                 after=after, top=top))
         return self._after_edit(project, result, result.entity)
 
+    # -- who has it, and who reviews it (WI-0140) --------------------------------
+    def assign(self, pid: str, ref: str, **asked) -> dict:
+        """Give an item to somebody through `szsdlc assignee set`; in a step with phases that moves it too."""
+        return self._shared(pid, "assign", ref, asked)
+
+    def unassign(self, pid: str, ref: str, **asked) -> dict:
+        """Let an item go through `szsdlc assignee clear`; szsdlc wants a reason for somebody else's."""
+        return self._shared(pid, "unassign", ref, asked)
+
+    def review_claim(self, pid: str, ref: str, **asked) -> dict:
+        """Start reviewing an item through `szsdlc review claim`."""
+        return self._shared(pid, "review_claim", ref, asked)
+
+    def review_verdict(self, pid: str, ref: str, **asked) -> dict:
+        """Give a verdict through `szsdlc review verdict`; szsdlc moves the item once everyone has."""
+        return self._shared(pid, "review_verdict", ref, asked)
+
+    def review_update(self, pid: str, ref: str, **asked) -> dict:
+        """Tell szsdlc of new commits through `szsdlc review update`."""
+        return self._shared(pid, "review_update", ref, asked)
+
+    def review_leave(self, pid: str, ref: str, **asked) -> dict:
+        """Give up a review through `szsdlc review leave`."""
+        return self._shared(pid, "review_leave", ref, asked)
+
+    def _shared(self, pid: str, write: str, ref: str, asked: dict) -> dict:
+        project = self._editable(pid)
+        return self._after_edit(project, _through_szsdlc(lambda: getattr(project.edits, write)(ref, **asked)))
+
     def apply(self, pid: str, ops: list[dict]) -> dict:
         """Run a reviewed list of `{op, params}` in order, up to the first refusal.
 

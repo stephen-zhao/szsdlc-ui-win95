@@ -182,6 +182,47 @@ def test_typed_text_survives_a_redraw_in_a_real_browser(project, monkeypatch):
         server.server_close()
 
 
+def test_steps_and_phases_in_a_real_browser(phased):
+    """The board, the filter, search, the strip and the status menu, on a workflow with phases (WI-0139)."""
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    registry = Registry()
+    registry.add(phased)
+    server = make_server(registry, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        script = Path(__file__).with_name("smoke_steps.js")
+        result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/"],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_assigning_and_reviewing_in_a_real_browser(phased):
+    """An item assigned, started, finished and sent through a review, and refusals that say why (WI-0140)."""
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    plan = next((phased / "work-items").glob("WI-0005-*")) / "plan.md"  # what leaving the review needs
+    registry = Registry()
+    registry.add(phased)
+    server = make_server(registry, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        script = Path(__file__).with_name("smoke_review.js")
+        result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/", str(plan)],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 SNAPSHOT_CHECK = r"""
 const { chromium } = require('playwright');
 (async () => {

@@ -18,7 +18,7 @@ dynamic = ["version"]
 dependencies = [
     "fastapi>=0.165.0",
     "uvicorn>=0.54.0",
-    "zhaostephen-szsdlc>=0.2.29",
+    "zhaostephen-szsdlc>=0.2.46",
 ]
 
 [project.optional-dependencies]
@@ -84,7 +84,7 @@ skip_covered = true
 # workflow runs `make bump-version PART=…`, which commits and tags vX.Y.Z; the
 # Publish workflow reads current_version below to check a tag against its tree.
 [tool.bumpversion]
-current_version = "0.1.30"
+current_version = "0.1.32"
 parse = "(?P<major>\\d+)\\.(?P<minor>\\d+)\\.(?P<patch>\\d+)"
 serialize = ["{major}.{minor}.{patch}"]
 search = "{current_version}"

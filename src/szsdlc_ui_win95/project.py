@@ -23,6 +23,9 @@ from szsdlc import errors as sz_errors
 from szsdlc import graph as sz_graph
 from szsdlc import model as sz_model
 from szsdlc import roadmap as sz_roadmap
+from szsdlc.ops import assignee as sz_assignee
+from szsdlc.ops import review as sz_review
+from szsdlc.ops import set_ as sz_set
 
 from . import locations
 from .documents import Roots, jsonify, references
@@ -107,6 +110,11 @@ class Project:
         self.edits = Edits(self)
         try:
             self._load()
+        except sz_errors.ConfigError as err:
+            raise ProjectError(str(err), " ".join(filter(None, [
+                f"{err.fix}." if err.fix else None,
+                f"This viewer reads projects with szsdlc {szsdlc.__version__}: if the project was set up with a newer "
+                "one, update the viewer."]))) from None
         except sz_errors.SzsdlcError as err:
             raise ProjectError(str(err)) from None
         self._stamp = self._fingerprint()
@@ -253,13 +261,22 @@ class Project:
                 "dir": t.dir, "layouts": list(t.layouts),
                 "flags": {f: t.flag(f) for f in sz_config.CAPABILITY_FLAGS},
                 "flag_source": {f: "config" for f in sz_config.CAPABILITY_FLAGS},
+                "assignable": sz_assignee.HOLDER in t.fields,
                 "fields": [{"name": n, "kind": FIELD_KINDS.get(f.type, "string"), "type": f.type, "required": f.required,
                             "enum": list(f.enum) if f.enum else None, "default": jsonify(f.default),
-                            "description": f.description} for n, f in t.fields.items()],
-                "workflow": {"ordered": True, "initial": t.workflow.initial, "terminal_source": "config", "statuses": [
+                            "description": f.description,
+                            # Written by an operation of its own; `set` refuses it.
+                            "managed": n in sz_set.DELEGATED_FIELDS} for n, f in t.fields.items()],
+                "workflow": {"ordered": True, "initial": t.workflow.initial, "terminal_source": "config", "steps": [
+                    {"name": step.name, "to": list(step.to), "description": step.description,
+                     "holder": step.holder, "doing": self._doing(step),
+                     "approvals": step.approvals, "max_reviewers": step.max_reviewers,
+                     "phases": [{"phase": t.workflow.states[n].phase, "status": n} for n in step.statuses if step.phases]}
+                    for step in t.workflow.steps.values()], "statuses": [
                     {"name": n, "count": used.get(n, 0), "terminal": s.terminal, "abandoned": s.abandoned,
                      "to": list(s.to), "requires_artifact": list(s.requires_artifact),
                      "requires_tasks_complete": s.requires_tasks_complete,
+                     "step": s.step, "phase": s.phase, "label": s.label, "leaving": self._leaving(t, n),
                      "needs_roadmap": self._needs_roadmap(t, n), "description": s.description,
                      "source": "config"} for n, s in t.workflow.states.items()]},
                 "artifacts": list(t.artifacts), "progress_artifact": t.progress_artifact,
@@ -284,8 +301,21 @@ class Project:
             "dependency_relation": dependency,
             "dependency_source": "config" if declared else ("convention" if dependency else None),
             "types": types, "relations": relations,
+            "verdicts": list(sz_review.VERDICTS), "people": self._people(),
             "roadmaps": [{"name": n, "title": s.title, "horizons": list(s.horizons)} for n, s in cfg.roadmaps.items()],
         }
+
+    @staticmethod
+    def _doing(step) -> str:
+        """The word for working on a step: its own label for `active`, or its name where szsdlc made one up."""
+        label = step.labels.get("active")
+        return label if label and label != f"{step.name} · active" else step.name
+
+    def _people(self) -> list[str]:
+        """Everyone who holds, finished or reviewed an item: names to suggest."""
+        named = {name for e in self.store_model for name in (
+            sz_assignee.holder(e), e.field(sz_assignee.AUTHOR), *(r.who for r in sz_review.reviewers(e)))}
+        return sorted((str(name) for name in named if name), key=str.casefold)
 
     def _needs_roadmap(self, entity_type, status: str) -> list[str]:
         """The roadmaps that require an item of this type to be scheduled in `status`, by szsdlc's own reading.
@@ -297,7 +327,18 @@ class Project:
             return []
         return [name for name, spec in self.cfg.roadmaps.items()
                 if (threshold := spec.requires_scheduling.get(entity_type.name))
-                and sz_roadmap.has_reached(workflow, status, threshold)]
+                and sz_roadmap.needs_placement(workflow, status, threshold)]
+
+    def _leaving(self, entity_type, status: str) -> dict:
+        """What szsdlc checks on the way out of this status's step: what the step itself needs, where that is
+        not checked at its `finished`, and the roadmaps an item must be on first."""
+        step = entity_type.workflow.step_of(status)
+        return {
+            "requires_artifact": list(step.requires_artifact) if step.gated_on_leaving else [],
+            "requires_tasks_complete": step.gated_on_leaving and step.requires_tasks_complete,
+            "needs_roadmap": [name for name, spec in self.cfg.roadmaps.items()
+                              if step.phases and spec.requires_scheduling.get(entity_type.name) == step.name],
+        }
 
     def type_of(self, e) -> dict:
         return next(t for t in self.schema["types"] if t["prefix"] == e.type.prefix)
@@ -362,8 +403,31 @@ class Project:
             "derived": {name: plain(value) for name, value in self.graph.derived(e).items()},
             # What a write passes as `expect`: refused if the file changed since.
             "hash": e.content_hash(),
+            "assignment": self.assignment(e), "review": self.review(e),
         })
         return jsonify(out)
+
+    def assignment(self, e) -> dict | None:
+        """Who holds it, as szsdlc reads it; None for a type that cannot be assigned."""
+        if sz_assignee.HOLDER not in e.type.fields:
+            return None
+        return {"who": sz_assignee.holder(e), "since": e.field(sz_assignee.SINCE), "seen": e.field(sz_assignee.SEEN),
+                "stale": sz_assignee.is_stale(e, self.cfg.assignee_stale_after_hours),
+                # Whose work it is, where a review sends it back.
+                "author": e.field(sz_assignee.AUTHOR),
+                **{name: e.field(field) for name, field in sz_assignee.WHERE.items()}}
+
+    def review(self, e) -> dict | None:
+        """Its reviewers, their verdicts and the commits these cover; None where no step is the reviewers'."""
+        steps = [s for s in e.type.workflow.steps.values() if s.holder == "reviewers"]
+        if not steps:
+            return None
+        here = e.type.workflow.step_of(e.status)
+        them, commits = sz_review.reviewers(e), sz_review.commits(e)
+        return {"open": here in steps, "reviewers": [r.to_dict() for r in them],
+                # Who may not review it, by szsdlc's own record.
+                "workers": e.field(sz_assignee.WORKERS) or [],
+                "commits": [{"pr": pr, "at": sha} for pr, sha in commits.items()]}
 
     def documents(self, e) -> list[dict]:
         path = self._rel(e.path)

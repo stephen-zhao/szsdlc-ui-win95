@@ -318,6 +318,10 @@ button.chip { cursor: pointer; }
 .bcol-toggle { border: 0; background: none; width: 16px; padding: 0; color: var(--ink); }
 .bcol-toggle:hover { box-shadow: var(--thin-out); }
 .bcol-body { display: flex; flex-direction: column; gap: 8px; }
+.bphase { display: flex; flex-direction: column; gap: 8px; }
+.bphase + .bphase { margin-top: 6px; }
+.bphase > h3 { display: flex; align-items: center; gap: 5px; margin: 0; padding: 0 2px 2px; font-size: 11px; font-weight: normal; border-bottom: 1px solid var(--lo); }
+.bphase > h3 .count { color: var(--ink-dim); font-variant-numeric: tabular-nums; }
 .card { background: var(--win); color: var(--ink); box-shadow: var(--thin-out), inset -1px -1px var(--lo); padding: 6px 8px 7px 12px; position: relative; cursor: default; outline: none; }
 .card::before { content: ""; position: absolute; left: 3px; top: 3px; bottom: 3px; width: 4px; background: var(--stripe, var(--lo)); }
 .card:hover { background: var(--face-hi); }
@@ -479,7 +483,9 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .head-actions { display: flex; gap: 6px; align-items: flex-start; }
 .refine { display: grid; gap: 6px; padding: 8px 6px; }
 .refine .row > span { width: 48px; flex: none; }
-.refine .row > .field { flex: 1; }
+.refine .row > .field { flex: 1; min-width: 0; }
+.refine.share .row > span { width: 62px; }
+.acts { flex-wrap: wrap; margin-top: 8px; }
 .drop-what { margin: 0 0 6px; }
 .refine-parent { display: grid; gap: 4px; }
 .refine-parent select { width: 100%; }

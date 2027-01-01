@@ -34,7 +34,8 @@ and capture rather than discuss and forget.
      every gate and refusal is the CLI's. Each entity write passes the content
      hash the page was drawn from as `expect`, so a change made since is
      refused rather than overwritten. Edits stay local until File → Send
-     changes runs `sync` once. `--read-only` refuses every edit.
+     changes runs `sync` once, except assignments and reviews, which szsdlc
+     itself sends at once. `--read-only` refuses every edit.
    - **Opening:** any location (a folder here, or a repository URL holding the
      project) goes through `locations.py`, which drives szsdlc's own backends:
      `resolve`/`from_settings`, then `ensure`, which may clone. Nothing else

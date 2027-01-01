@@ -86,7 +86,8 @@
     // Take the sdlc backend's latest. Nothing is sent. A 409
     // means unsent changes would be replaced; the caller asks, then sets replace.
     refresh: (pid, replace = false) => post(P(pid) + 'refresh', { replace }),
-    // One szsdlc operation on one item: set, tag or untag. `body` carries `expect`.
+    // One szsdlc operation on one item: set, tag, untag, assign, unassign, or one
+    // of a review's (`review/claim`). `body` carries `expect`.
     edit: (pid, ref, op, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/' + op, body),
     // szsdlc sync, once: everything unsent, as one record.
     send: (pid) => post(P(pid) + 'send', {}),
@@ -159,6 +160,7 @@
     scroll: (c) => `${PAGE}${LINES}<circle cx="10.5" cy="12" r="2.5" fill="${c || '#800000'}" stroke="#000" stroke-width=".6"/>`,
     calendar: () => '<rect x="1.5" y="2.5" width="13" height="12" fill="#fff" stroke="#000"/><rect x="2" y="3" width="12" height="3" fill="#800000"/><rect x="4" y="1" width="1" height="3" fill="#000"/><rect x="11" y="1" width="1" height="3" fill="#000"/><g fill="#808080"><rect x="3" y="8" width="2" height="2"/><rect x="7" y="8" width="2" height="2"/><rect x="11" y="8" width="2" height="2"/><rect x="3" y="11" width="2" height="2"/><rect x="7" y="11" width="2" height="2"/></g><rect x="11" y="11" width="2" height="2" fill="#000080"/>',
     inbox: () => '<path d="M1.5 9.5l2-6h9l2 6v5h-13z" fill="#c0c0c0" stroke="#000"/><rect x="5" y="4" width="6" height="4" fill="#fff"/><rect x="6" y="5" width="4" height="1" fill="#808080"/><path d="M1.5 9.5h4l1 2h3l1-2h4" fill="none" stroke="#000"/>',
+    person: () => '<circle cx="8" cy="4.5" r="3" fill="#ffe0b0" stroke="#000"/><path d="M2.5 14.5c0-4 2-6 5.5-6s5.5 2 5.5 6z" fill="#000080" stroke="#000"/>',
     views: () => `${PAGE}<rect x="5" y="7" width="6" height="1" fill="#000080"/><rect x="5" y="9" width="4" height="1" fill="#000080"/><path d="M11 8.5l-2.5 3.5h2l-1 3.5 3.5-4.5h-2l1.2-2.5z" fill="#ffc000" stroke="#604000" stroke-width=".6"/>`,
     globe: () => '<circle cx="8" cy="8" r="6.5" fill="#3a78d0" stroke="#000"/><path d="M4 5h3v2h2v3H6v3H4zM10 4h2v2h-2zM10 9h3v2h-3z" fill="#3aa03a"/>',
     missing: () => `<path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#808080" stroke-dasharray="1 1"/><path d="M6 6l4 4M10 6l-4 4" stroke="#c00000" stroke-width="1.5"/>`,
@@ -491,6 +493,7 @@
     if (k === 'tag') return { key: 'tag', def: 'details' };
     if (k === 'roadmap') return { key: 'roadmap', def: 'board' };
     if (k === 'inbox') return { key: 'inbox', def: 'details' };
+    if (k === 'owner') return { key: 'owner', def: 'details' };
     return null;
   }
   function viewAsMenu(node, src) {
@@ -519,7 +522,7 @@
       '-',
       ...(canRefine(r) ? [{ label: 'Refine…', title: 'Turn this into work', action: () => refineIdea(r, src) },
         ...(canAssist(r) ? [{ label: '✦ Refine…', title: ASSIST_TIP, action: () => assistRefine(r, src) }] : []), '-'] : []),
-      ...(canDrop(r) ? [{ label: 'Drop…', title: `Abandon this, with a reason: ${abandonedStatus(r)}`, action: () => dropItem(r, src) }, '-'] : []),
+      ...(canDrop(r) ? [{ label: 'Drop…', title: `Abandon this, with a reason: ${labelIn(typeOf(r), abandonedStatus(r))}`, action: () => dropItem(r, src) }, '-'] : []),
       { label: 'Copy ID', icon: 'copy', action: () => copyPlain(r.id, src) },
       { label: 'Copy link', action: () => copyPlain(linkTo(r.id), src) },
       '-',
@@ -672,7 +675,7 @@
     const rels = (r.relations || []).length + (S.incoming.get(normId(r.id)) || []).length;
     const none = (x) => x || h('span', { class: 'muted' }, '(none)');
     const rows = [
-      ['ID', r.id], ['Title', plain(r.title)], ['Type', `${t.label} (${t.prefix})`], ['Status', none(r.status)],
+      ['ID', r.id], ['Title', plain(r.title)], ['Type', `${t.label} (${t.prefix})`], ['Status', none(r.status && withStored(statusLabel(r), r.status))],
       ...t.fields.map((f) => [humanize(f.name), fieldValue(f, (r.fields || {})[f.name], ctx)]),
       ['Tags', none((r.tags || []).join(', '))],
       [humanize(S.schema.parent_relation || 'parent'), r.parent ? entLink(r.parent) : none(null)],
@@ -910,7 +913,7 @@
     const from = winOf(src) || explorerFor(src);
     // The precondition is the item as it was when the dialog opened, so a change made since is refused.
     const seen = S.api.entity(ref).then((d) => d?.hash);
-    const needs = typeOf(r).workflow.statuses.find((s) => s.name === r.status)?.needs_roadmap || [];
+    const needs = stateOf(r)?.needs_roadmap || [];
     const first = maps.find((m) => needs.includes(m.name) && !onRoadmap(ref, m.name)) || maps[0];
     const w = openWindow({ title: `Schedule ${ref}`, dialog: true, width: 460 });
     const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
@@ -1002,45 +1005,233 @@
       '-', { label: 'Send changes', icon: 'unsent', action: sendChanges },
       { label: 'Findings…', icon: 'warn', action: openFindings }];
   }
+  // A status as szsdlc says to show it. Commands and files use its stored name.
+  const stateOf = (r) => typeOf(r)?.workflow.statuses.find((s) => s.name === r.status) || null;
+  const labelIn = (t, status) => t?.workflow.statuses.find((s) => s.name === status)?.label || status;
+  const statusLabel = (r) => labelIn(typeOf(r), r.status);
+  // For a tooltip: the stored name, where the label is not it.
+  const storedAs = (label, status) => (label === status ? null : `Stored as ${status}`);
+  const withStored = (label, status) => (label === status ? label : `${label} (${status})`);
+
   // The workflow's own moves from here, each with its gate, then any other
   // declared status, which is a forced move and asks for a reason.
-  function gateHint(s) {
-    return [s.requires_artifact?.length ? `needs ${s.requires_artifact.join(', ')}` : null,
-      s.requires_tasks_complete ? 'needs every task checked' : null].filter(Boolean).join('; ');
+  // Those of the status itself, and of the step it leaves where they are checked there.
+  function gateHint(t, from, s) {
+    const checked = [s, ...(from && from.step !== s.step && !s.abandoned ? [from.leaving] : [])];
+    const files = [...new Set(checked.flatMap((x) => x.requires_artifact))];
+    return [files.length ? `needs ${files.join(', ')}` : null,
+      checked.some((x) => x.requires_tasks_complete) ? 'needs every task checked' : null].filter(Boolean).join('; ');
   }
-  // Whether moving to `s` would leave the item to be scheduled, which it was
-  // not before. Information only: the move is allowed.
-  function leavesUnscheduled(d, from, s) {
-    return (s.needs_roadmap || []).some((n) => !(from?.needs_roadmap || []).includes(n) && !onRoadmap(d.id, n));
+  // Whether moving to `s` takes a roadmap slot the item does not have: 'first'
+  // when szsdlc refuses the move without one, 'after' when it allows it.
+  function slotNeeded(d, from, s) {
+    const names = s.needs_roadmap.filter((n) => !from?.needs_roadmap.includes(n) && !onRoadmap(d.id, n));
+    return !names.length ? null : names.some((n) => from?.leaving.needs_roadmap.includes(n)) ? 'first' : 'after';
   }
+  const SLOT = {
+    first: [' — schedule it first', 'szsdlc refuses this move until the item is on the roadmap'],
+    after: [' — needs a roadmap slot', 'Move it now, then schedule it'],
+  };
   function statusControl(d, t) {
     if (!d.status) return null;
-    if (!canEdit() || !t.workflow.statuses.length) return h('span', { class: 'pill' }, d.status);
-    const b = h('button', { class: 'pill pick', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Change the status',
+    const label = labelIn(t, d.status), stored = storedAs(label, d.status);
+    if (!canEdit() || !t.workflow.statuses.length) return h('span', { class: 'pill', title: stored }, label);
+    const b = h('button', { class: 'pill pick', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: ['Change the status', stored].filter(Boolean).join('\n'),
       onclick: (e) => { e.stopPropagation(); if (openMenuEl?.anchor === b) closeMenus(); else popMenu(b, statusMenu(d, t)); } },
-    d.status, h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'));
+    label, h('span', { class: 'caret', 'aria-hidden': 'true' }, '▾'));
     return b;
   }
   function statusMenu(d, t) {
     const states = new Map(t.workflow.statuses.map((s) => [s.name, s]));
-    const moves = (states.get(d.status)?.to || []).filter((n) => states.has(n) && n !== d.status);
-    return [{ head: moves.length ? 'Move to' : 'No moves from here' },
+    const all = (states.get(d.status)?.to || []).filter((n) => states.has(n) && n !== d.status);
+    // Reviewers send work back to its author with a verdict; szsdlc refuses a move there.
+    const sentBack = (n) => stepIn(t, states.get(d.status).step).holder === 'reviewers' && stepIn(t, states.get(n).step).holder === 'author';
+    const moves = all.filter((n) => !sentBack(n)), back = moves.length < all.length && d.review?.reviewers.length;
+    return [{ head: moves.length || back ? 'Move to' : 'No moves from here' },
+      back ? { label: 'Ask for changes…', title: 'A verdict sends it back to its author', action: () => giveVerdict(d, 'request-changes') } : null,
       ...moves.map((n) => {
-        const hint = gateHint(states.get(n)), slot = leavesUnscheduled(d, states.get(d.status), states.get(n));
-        return { label: `${n}${hint ? ` (${hint})` : ''}${slot ? ' — needs a roadmap slot' : ''}`, title: slot ? 'Move it now, then schedule it' : null, action: () => edit('set', d.id, { expect: d.hash, values: { status: n } }) };
+        const from = states.get(d.status), to = states.get(n), hint = gateHint(t, from, to), [slot, why] = SLOT[slotNeeded(d, from, to)] || ['', null];
+        const { says, asks } = moveIn(d, t, to);
+        return { label: `${says}${asks ? '…' : ''}${hint ? ` (${hint})` : ''}${slot}`, title: [why, storedAs(says, n)].filter(Boolean).join('\n') || null,
+          action: asks || (() => edit('set', d.id, { expect: d.hash, values: { status: n } })) };
       }),
       '-', { label: 'Other…', title: 'Any other status: overrides the workflow, and asks why', action: () => otherStatus(d, t) }];
   }
+  // --------------------------------------------------- who has it, who reviews it
+  // A move in words, from who has the item in the step it goes to and how far
+  // along it is there. `asks` is the dialog of a move that takes somebody.
+  const stepIn = (t, name) => t.workflow.steps.find((s) => s.name === name);
+  const byAssignee = (t, step) => t.assignable && ['assignee', 'author'].includes(step.holder);
+  function moveIn(d, t, to) {
+    const step = stepIn(t, to.step);
+    if (to.phase === 'finished') return { says: `Finish ${step.doing}` };
+    if (to.phase && byAssignee(t, step)) {
+      const queue = to.phase === 'queued';
+      return { says: `${queue ? 'Assign for' : 'Start'} ${step.doing}`, asks: () => assignItem(d, t, { step, queue }) };
+    }
+    if (to.phase === 'active' && step.holder === 'reviewers') return { says: `Start ${step.doing}`, asks: () => claimReview(d, step.name) };
+    return { says: to.label };
+  }
+  // The ways to assign an item from where it is: to start now or later, in its
+  // own step or, once that is finished, in the next. None: not an assignee's.
+  function assignWays(d, t) {
+    const here = t.workflow.statuses.find((s) => s.name === d.status);
+    if (!t.assignable || !here || here.terminal) return [];
+    const own = stepIn(t, here.step), states = here.phase && here.phase !== 'finished' ? (byAssignee(t, own) ? own.phases.map((p) => p.status) : []) : here.to;
+    const ways = states.map((n) => t.workflow.statuses.find((s) => s.name === n))
+      .filter((s) => s && ['queued', 'active'].includes(s.phase) && byAssignee(t, stepIn(t, s.step)))
+      .map((s) => ({ step: stepIn(t, s.step), queue: s.phase === 'queued' }));
+    return ways.length || here.phase ? ways : [{ step: null, queue: false }];  // a plain status is only held
+  }
+  function whoField(value) {
+    const list = h('datalist', { id: uid() }, S.schema.people.map((p) => h('option', { value: p })));
+    const input = h('input', { class: 'field', id: uid(), list: list.id, value: value || store.get('who') || '', autocomplete: 'off' });
+    return { input, row: formRow('Who:', input, list) };
+  }
+  const formRow = (label, input, ...more) => h('label', { class: 'row', for: input.id }, h('span', null, label), input, ...more);
+  // A small form for one of these. szsdlc sends them at once, with everything
+  // unsent. `send` makes the call's body, or null while something is missing.
+  function shareDialog(d, { title, okLabel, rows, op, send, said }) {
+    const pid = S.pid;
+    const w = openWindow({ title, dialog: true, width: 460 });
+    const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
+    const ok = h('button', { class: 'btn default', type: 'button', onclick: () => run() }, okLabel);
+    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel');
+    const form = h('div', { class: 'refine share' }, msg, h('p', { class: 'drop-what' }, `${d.id}  ${plain(d.title)}`), rows,
+      unsentHere() ? h('p', { class: 'muted' }, 'szsdlc sends this at once, together with your unsent changes.') : null);
+    const inputs = () => [...form.querySelectorAll('input, select, textarea'), ok, cancel];
+    const check = () => { ok.disabled = !send(); };
+    async function run() {
+      if (ok.disabled) return;
+      const body = send();
+      msg.hidden = true;
+      inputs().forEach((x) => { x.disabled = true; });
+      let out;
+      try { out = await hub.edit(pid, d.id, op, { expect: d.hash, ...body }); } catch (err) {
+        let problem = String(err.message || err), { fix } = err;
+        // Changed elsewhere, as every heartbeat does: what was typed stays, to send again.
+        if (err.refusal?.class === 'stale_precondition' && await readAgain(pid, d)) {
+          problem = `${d.id} was changed elsewhere, so nothing was changed. The page now shows it as it is.`;
+          fix = `check it, then press ${okLabel} again`;
+        }
+        inputs().forEach((x) => { x.disabled = false; });
+        msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
+        msg.hidden = false;
+        check();
+        return;
+      }
+      if (body.who) store.set('who', body.who);
+      const notes = out.result.notes || [];
+      // Closed once the page shows the item as it is now: a step taken from the
+      // old page would be refused, as if somebody else had changed the item.
+      try { await reloadProject(pid, [said(out.result), ...notes].join('; '), out.entity); } finally { w.close(); }
+      // Every verdict is in and it has not moved: szsdlc says what is in the way.
+      const { review } = out.entity;
+      if (op.startsWith('review/') && notes.length && review?.open && review.reviewers.length && review.reviewers.every((r) => r.verdict)) {
+        messageBox({ kind: 'warn', title: `${d.id} stays in review`, text: [notes[notes.length - 1]] });
+      }
+      showLeft(pid);
+    }
+    form.addEventListener('input', check);
+    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); run(); } });
+    w.body.append(form, h('div', { class: 'row end' }, ok, cancel));
+    check();
+    form.querySelector('input, select, textarea')?.focus();
+    return w;
+  }
+  // Brings the page, and `d` itself, up to date. False when it could not be read.
+  async function readAgain(pid, d) {
+    try {
+      await reloadProject(pid, 'Reloaded');
+      const now = await CTX.get(pid).api.entity(d.id);
+      return !!now && !!Object.assign(d, now);
+    } catch { return false; }
+  }
+  const isNow = (d, result) => `${d.id}: ${labelIn(S.types.get(d.type), result.status)}`;
+  function assignItem(d, t, only) {
+    const ways = only ? [only] : assignWays(d, t), first = ways[0].step;
+    const who = whoField(d.assignment.who || (first?.holder === 'author' ? d.assignment.author : null));
+    const way = h('select', { class: 'field', id: uid() }, ways.map((x, i) => h('option', { value: i, selected: (!x.queue && ways.findIndex((y) => !y.queue) === i) || null }, x.step ? `${x.queue ? 'Later: assign for' : 'Now: start'} ${x.step.doing}` : '')));
+    const verb = only && !only.queue ? `Start ${first.doing}` : only ? `Assign for ${first.doing}` : 'Assign';
+    return shareDialog(d, { title: `${verb}: ${d.id}`, okLabel: only && !only.queue ? 'Start' : 'Assign', op: 'assign',
+      rows: [who.row, only || !first ? null : formRow('Start:', way)],
+      send: () => { const x = ways[only ? 0 : +way.value]; return who.input.value.trim() ? { who: who.input.value.trim(), step: x.step?.name || null, queue: x.queue } : null; },
+      said: (r) => `${isNow(d, r)}, assigned to ${r.assignee}` });
+  }
+  function letGo(d) {
+    const holder = () => d.assignment.who, who = whoField(store.get('who') || holder());
+    const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: 'Why it is taken from its holder' });
+    trackDraft({ el: why, name: `Reason for taking ${d.id}`, dirty: () => !!why.value.trim() });
+    const whyRow = formRow('Reason:', why), other = () => who.input.value.trim() !== holder();
+    const send = () => {
+      whyRow.hidden = !other();
+      const name = who.input.value.trim(), reason = why.value.trim();
+      return !name || (other() && !reason) ? null : { who: name, ...(other() ? { reason } : {}) };
+    };
+    return shareDialog(d, { title: `Let go of ${d.id}`, okLabel: 'Let go', op: 'unassign', rows: [who.row, whyRow], send, said: () => `${d.id}: unassigned (was ${holder()})` });
+  }
+  function claimReview(d, step = null) {
+    const who = whoField();
+    return shareDialog(d, { title: `Review ${d.id}`, okLabel: 'Start', op: 'review/claim', rows: who.row,
+      send: () => (who.input.value.trim() ? { who: who.input.value.trim(), step } : null), said: (r) => `${isNow(d, r)}, being reviewed` });
+  }
+  const pickReviewer = (d) => h('select', { class: 'field', id: uid() }, [...d.review.reviewers].sort((a, b) => !!a.verdict - !!b.verdict || (b.who === store.get('who')) - (a.who === store.get('who')))
+    .map((r) => h('option', { value: r.who }, r.who)));
+  // Pull requests with their commits, one to a line, starting with the known ones.
+  const commitsField = (d) => h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'false', placeholder: 'owner/repo#7@1a2b3c4, one to a line' }, d.review.commits.map((c) => `${c.pr}@${c.at}`).join('\n'));
+  const linesOf = (el) => el.value.split('\n').map((x) => x.trim()).filter(Boolean);
+  function giveVerdict(d, chosen = '') {
+    const who = pickReviewer(d), at = commitsField(d);
+    const verdict = h('select', { class: 'field', id: uid() }, h('option', { value: '' }, '(choose)'), S.schema.verdicts.map((v) => h('option', { value: v, selected: v === chosen || null }, humanize(v))));
+    return shareDialog(d, { title: `Verdict on ${d.id}`, okLabel: 'Give verdict', op: 'review/verdict',
+      rows: [formRow('Reviewer:', who), formRow('Verdict:', verdict), formRow('Commits:', at)],
+      send: () => (verdict.value && linesOf(at).length ? { who: who.value, verdict: verdict.value, at: linesOf(at) } : null), said: (r) => isNow(d, r) });
+  }
+  function newCommits(d) {
+    const at = commitsField(d);
+    return shareDialog(d, { title: `New commits for ${d.id}`, okLabel: 'Update', op: 'review/update',
+      rows: [h('p', null, 'Whoever had finished looks again at a new commit.'), formRow('Commits:', at)],
+      send: () => ({ at: linesOf(at), without: d.review.commits.filter((c) => !linesOf(at).some((x) => x.startsWith(c.pr + '@'))).map((c) => c.pr) }), said: (r) => isNow(d, r) });
+  }
+  function leaveReview(d) {
+    const who = pickReviewer(d);
+    return shareDialog(d, { title: `Leave the review of ${d.id}`, okLabel: 'Leave', op: 'review/leave', rows: formRow('Reviewer:', who),
+      send: () => ({ who: who.value }), said: (r) => `${isNow(d, r)}, ${who.value} left` });
+  }
+  const actButtons = (...pairs) => (canEdit() && pairs.some(Boolean) ? h('div', { class: 'row acts' }, pairs.filter(Boolean).map(([label, action]) => h('button', { class: 'btn small', type: 'button', onclick: action }, label))) : null);
+  function assignmentBox(d, t) {
+    const a = d.assignment;
+    if (!a) return null;
+    const state = t.workflow.statuses.find((s) => s.name === d.status), taken = a.who && !a.stale && state?.phase !== 'queued';
+    const said = [['Since', a.since], ['Last seen', a.seen && new Date(a.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })], ['Session', a.session], ['Worktree', a.worktree], ['Branch', a.branch]];
+    return h('fieldset', null, h('legend', null, 'Assignment'),
+      h('dl', { class: 'kv' }, h('dt', null, 'Assignee'), h('dd', null, a.who || h('span', { class: 'muted' }, '(nobody)'), a.stale ? h('span', { class: 'muted' }, ' — not heard from; anyone may take it') : null),
+        said.filter(([, v]) => a.who && v).map(([k, v]) => [h('dt', null, k), h('dd', null, String(v))])),
+      actButtons(!taken && assignWays(d, t).length ? ['Assign…', () => assignItem(d, t)] : null, a.who ? ['Let go…', () => letGo(d)] : null));
+  }
+  function reviewBox(d, t) {
+    const r = d.review;
+    if (!r || !(r.open || r.reviewers.length || r.commits.length)) return null;  // not there yet
+    const step = stepIn(t, stateOf(d)?.step), at = r.open ? step : null;
+    const doing = { active: 'reviewing', queued: 'to look at it' };
+    return h('fieldset', null, h('legend', null, 'Review'),
+      h('dl', { class: 'kv' }, r.reviewers.length ? r.reviewers.map((x) => [h('dt', null, x.who), h('dd', null, x.verdict ? humanize(x.verdict) : doing[x.phase])]) : [h('dt', null, 'Reviewers'), h('dd', null, h('span', { class: 'muted' }, '(nobody)'))],
+        r.workers.length ? [h('dt', { title: 'They may not review it' }, 'Worked on by'), h('dd', null, r.workers.join(', '))] : null,
+        r.commits.length ? [h('dt', null, 'Commits'), h('dd', null, r.commits.map((c) => h('div', { title: c.at }, `${c.pr} at ${c.at.slice(0, 7)}`)))] : null,
+        at ? [h('dt', null, 'Takes'), h('dd', null, `${at.approvals} approval${at.approvals === 1 ? '' : 's'}, up to ${at.max_reviewers} at once`)] : null),
+      actButtons(r.open ? ['Review it…', () => claimReview(d)] : null, r.open && r.reviewers.length ? ['Verdict…', () => giveVerdict(d)] : null,
+        r.open || (r.commits.length && !stateOf(d)?.terminal) ? ['New commits…', () => newCommits(d)] : null, r.open && r.reviewers.length ? ['Leave…', () => leaveReview(d)] : null));
+  }
   function otherStatus(d, t) {
     const w = openWindow({ title: `Change ${d.id}'s status`, dialog: true, width: 400 });
-    const pick = h('select', { class: 'field', id: uid() }, t.workflow.statuses.filter((s) => s.name !== d.status).map((s) => h('option', { value: s.name }, s.name)));
+    const pick = h('select', { class: 'field', id: uid() }, t.workflow.statuses.filter((s) => s.name !== d.status).map((s) => h('option', { value: s.name }, withStored(s.label, s.name))));
     const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: 'Why this move skips the workflow' });
     const ok = h('button', { class: 'btn default', type: 'button', disabled: true,
       onclick: () => { w.close(); edit('set', d.id, { expect: d.hash, values: { status: pick.value }, force: true, reason: why.value.trim() }); } }, 'Move');
     why.addEventListener('input', () => { ok.disabled = !why.value.trim(); });
     trackDraft({ el: why, name: `Reason for changing ${d.id}'s status`, dirty: () => !!why.value.trim() });
     w.body.append(h('div', { class: 'dialog-body' }, icon('warn', 32), h('div', { class: 'grow', style: { display: 'grid', gap: '6px' } },
-      h('p', null, `Moving to a status the workflow does not offer from ${d.status} is recorded as forced, with your reason. A gate still applies.`),
+      h('p', null, `Moving to a status the workflow does not offer from ${labelIn(t, d.status)} is recorded as forced, with your reason. A gate still applies.`),
       h('label', { class: 'row', for: pick.id }, h('span', { style: { width: '60px' } }, 'Status:'), pick),
       h('label', { for: why.id }, 'Reason:'), why)),
     h('div', { class: 'row end' }, ok, h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel')));
@@ -1280,7 +1471,7 @@
   function canRefine(r) {
     const t = typeOf(r);
     if (!canEdit() || !t.flags.intake || !refineTypes().length) return false;
-    return !t.workflow.statuses.find((s) => s.name === r.status)?.abandoned;
+    return !stateOf(r)?.abandoned;
   }
   // The items the parent relation lets an entity of type `t` point at.
   function parentChoices(t, self) {
@@ -1593,7 +1784,7 @@
   function canDrop(r) {
     const to = canEdit() ? abandonedStatus(r) : null;
     if (!to || r.status === to) return false;
-    return (typeOf(r).workflow.statuses.find((s) => s.name === r.status)?.to || []).includes(to);
+    return (stateOf(r)?.to || []).includes(to);
   }
   function dropItem(r, src) {
     if (!canDrop(r)) return null;
@@ -1602,7 +1793,7 @@
     // The precondition is the item as it was when the dialog opened, so a change made since is refused.
     const seen = S.api.entity(ref).then((d) => d?.hash);
     const header = h('p', { class: 'drop-what' }, `${ref}  ${plain(r.title)}`, h('br'),
-      `Moves it from ${humanize(r.status || 'none')} to ${humanize(to)}. Why?`);
+      `Moves it from ${humanize(statusLabel(r) || 'none')} to ${humanize(labelIn(typeOf(r), to))}. Why?`);
     return openTextEditor({
       title: `Drop ${ref}`, icon: 'note', header, required: true, saveLabel: 'Drop',
       placeholder: 'The reason, kept with the item: so the same thought arriving again is recognisable.',
@@ -1627,7 +1818,7 @@
   }
   function entLink(ref, label) {
     const row = S.byKey.get(normId(ref));
-    const b = h('button', { class: 'link', type: 'button', 'data-ref': ref, title: row ? `${row.title} (${row.status || 'no status'})` : 'Not found in this project',
+    const b = h('button', { class: 'link', type: 'button', 'data-ref': ref, title: row ? `${row.title} (${statusLabel(row) || 'no status'})` : 'Not found in this project',
       onclick: (e) => { e.preventDefault(); openItem(ref, e.currentTarget); } }, label || ref);
     if (!row) b.classList.add('bad');
     return b;
@@ -1744,7 +1935,7 @@
     id: () => ({ key: 'id', label: 'ID', render: (r) => cell(typeIcon(typeOf(r)), r.id), sort: (r) => `${r.type}-${String(r.id.split('-')[1]).padStart(8, '0')}` }),
     title: () => ({ key: 'title', label: 'Title', get: (r) => String(r.title || '').replace(/`/g, '') }),
     type: () => ({ key: 'type', label: 'Type', get: (r) => typeOf(r).label }),
-    status: () => ({ key: 'status', label: 'Status' }),
+    status: () => ({ key: 'status', label: 'Status', get: statusLabel, sort: (r) => r.status }),
     progress: () => ({ key: 'progress', label: 'Progress', render: (r) => miniProgress(r.progress), sort: (r) => r.progress && r.progress.total ? r.progress.done / r.progress.total : -1 }),
     children: () => ({ key: 'children', label: 'Children' }),
     parent: () => ({ key: 'parent', label: 'Parent', render: (r) => r.parent ? entLink(r.parent) : '', sort: (r) => r.parent || '' }),
@@ -1760,13 +1951,15 @@
     if (typeof v === 'object') return JSON.stringify(v);
     return String(v);
   }
+  // A list szsdlc keeps for itself (reviews): shown on the item, no use as a column.
+  const isRecords = (f) => f.managed && f.kind === 'list';
   function typeColumns(t) {
     const cols = [COL.id(), COL.title(), COL.status()];
     if (t.flags.tracks_progress) cols.push(COL.progress());
     if (t.flags.can_parent) cols.push(COL.children());
     if (t.relations_out.includes(S.schema.parent_relation)) cols.push(COL.parent());
     if (t.flags.schedulable) cols.push(COL.horizon());
-    for (const f of t.fields) if (!['text', 'map'].includes(f.kind)) cols.push(COL.field(f));
+    for (const f of t.fields) if (!['text', 'map'].includes(f.kind) && !isRecords(f)) cols.push(COL.field(f));
     cols.push(COL.tags());
     return cols;
   }
@@ -1776,7 +1969,7 @@
   // The Explorer is the viewer's main window, and there may be many of them.
   // Each keeps its own location, history, tree state and remembered tabs.
   // A location is a node id:
-  //   project · type:<PREFIX> · item:<ID> · tags · tag:<name> · roadmap · inbox · docs
+  //   project · type:<PREFIX> · item:<ID> · tags · tag:<name> · roadmap · inbox · owner · docs
   const plain = (t) => String(t || '').replace(/`/g, '').replace(/\*\*/g, '');
   const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const splitNode = (node) => { const i = node.indexOf(':'); return i < 0 ? [node, ''] : [node.slice(0, i), node.slice(i + 1)]; };
@@ -1813,13 +2006,13 @@
     if (k === 'type') return S.types.get(v)?.plural || v;
     if (k === 'item') return v;
     if (k === 'tag') return '#' + v;
-    return { tags: 'Tags', roadmap: 'Roadmap', inbox: 'Inbox', docs: 'Views & documents' }[k] || node;
+    return { tags: 'Tags', roadmap: 'Roadmap', inbox: 'Inbox', owner: 'Waiting for the owner', docs: 'Views & documents' }[k] || node;
   }
   function nodeIcon(node) {
     const [k, v] = splitNode(node);
     if (k === 'type') return typeIcon(S.types.get(v));
     if (k === 'item') { const r = S.byKey.get(normId(v)); return r ? typeIcon(typeOf(r)) : 'doc'; }
-    return { project: 'computer', tags: 'tag', tag: ['folder'], roadmap: 'calendar', inbox: 'inbox', docs: 'views' }[k] || 'doc';
+    return { project: 'computer', tags: 'tag', tag: ['folder'], roadmap: 'calendar', inbox: 'inbox', owner: 'person', docs: 'views' }[k] || 'doc';
   }
   function upOf(node) {
     const [k, v] = splitNode(node);
@@ -1835,13 +2028,14 @@
     return '/project/' + node;
   }
 
+  const hasOwnerStep = (t) => t.workflow.steps.some((s) => s.holder === 'owner');
   function treeRoots({ hideClosed = false } = {}) {
     const keep = (rows) => (hideClosed ? rows.filter((r) => !isClosed(r)) : rows);
     const itemNodes = (rows, seen) => keep(rows).map((r) => {
       const key = normId(r.id);
       const kids = keep(childrenOf(r.id)).filter((c) => !seen.has(normId(c.id)));
       const next = new Set(seen).add(key);
-      return { id: 'item:' + r.id, label: `${r.id}  ${plain(r.title)}`, icon: typeIcon(typeOf(r)), title: `${r.title} (${r.status || 'no status'})`,
+      return { id: 'item:' + r.id, label: `${r.id}  ${plain(r.title)}`, icon: typeIcon(typeOf(r)), title: `${r.title} (${statusLabel(r) || 'no status'})`,
         kids: kids.length ? () => itemNodes(kids, next) : null };
     });
     const tags = [...S.tags.keys()].sort();
@@ -1849,6 +2043,7 @@
       ...S.schema.types.map((t) => ({ id: 'type:' + t.prefix, label: t.plural, icon: typeIcon(t), kids: () => itemNodes(rowsOfType(t.prefix), new Set()) })),
       { id: 'roadmap', label: 'Roadmap', icon: 'calendar' },
       S.schema.types.some((t) => t.flags.intake) ? { id: 'inbox', label: 'Inbox', icon: 'inbox' } : null,
+      S.schema.types.some(hasOwnerStep) ? { id: 'owner', label: 'Waiting for the owner', icon: 'person' } : null,
       tags.length ? { id: 'tags', label: 'Tags', icon: 'tag', kids: () => tags.map((tg) => ({ id: 'tag:' + tg, label: tg, icon: ['folder'], kids: () => itemNodes(S.tags.get(tg), new Set()) })) } : null,
       { id: 'docs', label: 'Views & documents', icon: 'views' },
     ].filter(Boolean) }];
@@ -1971,7 +2166,7 @@
         const r = S.byKey.get(normId(v));
         const [ck, cv] = splitNode(cur);
         const inside = r && ((ck === 'item' && normId(r.parent) === normId(cv)) || (ck === 'type' && r.type === cv)
-          || (ck === 'tag' && (r.tags || []).includes(cv)) || ck === 'inbox' || ck === 'roadmap');
+          || (ck === 'tag' && (r.tags || []).includes(cv)) || ['inbox', 'owner', 'roadmap'].includes(ck));
         if (inside) return selPath + '/' + node;
       }
       return defaultPath(node);
@@ -2073,7 +2268,7 @@
     }
     function folderContent(k, v) {
       const q = search.value.trim().toLowerCase();
-      const match = (r) => !q || `${r.id} ${r.title} ${r.status} ${(r.tags || []).join(' ')}`.toLowerCase().includes(q);
+      const match = (r) => !q || `${r.id} ${r.title} ${r.status} ${statusLabel(r)} ${(r.tags || []).join(' ')}`.toLowerCase().includes(q);
       const visible = (rows) => rows.filter(match).filter((r) => !(w.hideClosed && isClosed(r)));
       const hiddenNote = (all, shown) => (w.hideClosed && all > shown ? ` (${all - shown} closed hidden)` : '');
       const coll = (rows, opts) => collectionView(visible(rows), { host: w, ...opts });
@@ -2086,7 +2281,7 @@
               { key: 'prefix', label: 'Prefix' }, { key: 'count', label: 'Items' },
               { key: 'layouts', label: 'Layout', get: (t) => t.layouts.join(', ') },
               { key: 'traits', label: 'Traits', get: flags },
-              { key: 'statuses', label: 'Statuses in use', get: (t) => t.workflow.statuses.map((s) => s.name).join(', ') },
+              { key: 'statuses', label: 'Statuses in use', get: (t) => t.workflow.steps.map((s) => s.name).join(', ') },
             ] }),
           status: `${S.schema.types.length} type(s), ${S.rows.length} item(s)`,
         };
@@ -2108,6 +2303,10 @@
         const types = S.schema.types.filter((t) => t.flags.intake);
         const all = S.rows.filter((r) => types.some((t) => t.prefix === r.type)), rows = visible(all);
         return { el: coll(all, { key: 'inbox', columns: types.length === 1 ? typeColumns(types[0]) : null, action: captureAction('inbox') }), status: `${rows.length} captured thought(s)${hiddenNote(all.length, rows.length)}` };
+      }
+      if (k === 'owner') {
+        const all = S.rows.filter((r) => stepIn(typeOf(r), stateOf(r)?.step)?.holder === 'owner'), rows = visible(all);
+        return { el: coll(all, { key: 'owner' }), status: `${rows.length} item(s) waiting for the owner${hiddenNote(all.length, rows.length)}` };
       }
       if (k === 'roadmap') {
         // The roadmap is the schedulable items, viewed by default as a board grouped by horizon.
@@ -2182,12 +2381,19 @@
     const ordered = t.workflow.ordered;
     const guessed = sts.some((s) => s.source === 'guessed');
     return h('div', { class: 'wf', title: guessed ? 'Each state declares `terminal` in szsdlc config. This prototype cannot read szsdlc’s built-in defaults, so states it could not see are guessed from their names.' : 'Workflow, as config declares it' },
-      sts.map((s, i) => [i && ordered ? h('span', { class: 'wf-arrow', 'aria-hidden': 'true' }, '›') : null,
-        h('span', { class: 'wf-step' + (s.name === status ? ' on' : '') + (s.terminal ? ' terminal' : ''), title: [
-          s.name === t.workflow.initial ? 'Initial state' : null, s.terminal ? (s.abandoned ? 'Terminal (abandoned)' : 'Terminal') : null,
-          s.requires_artifact && s.requires_artifact.length ? `Entering needs ${s.requires_artifact.join(', ')}` : null,
-          s.requires_tasks_complete ? 'Entering needs every task checked' : null,
-          s.to && s.to.length ? `Next: ${s.to.join(', ')}` : null, s.description || null].filter(Boolean).join('\n') || null }, s.name)]),
+      t.workflow.steps.map((step, i) => {
+        // A flat status is a step of one. With phases, the box stands for them all.
+        const of = sts.filter((s) => s.step === step.name), on = of.find((s) => s.name === status), last = of.at(-1);
+        const phased = !!step.phases.length, check = phased ? 'Finishing' : 'Entering';
+        const needs = phased && last.phase !== 'finished' ? last.leaving : last;
+        return [i && ordered ? h('span', { class: 'wf-arrow', 'aria-hidden': 'true' }, '›') : null,
+          h('span', { class: 'wf-step' + (on ? ' on' : '') + (last.terminal ? ' terminal' : ''), title: [
+            of.some((s) => s.name === t.workflow.initial) ? 'Initial state' : null, last.terminal ? (last.abandoned ? 'Terminal (abandoned)' : 'Terminal') : null,
+            phased ? `Phases: ${of.map((s) => s.label).join(', ')}` : null,
+            needs.requires_artifact.length ? `${check} needs ${needs.requires_artifact.join(', ')}` : null,
+            needs.requires_tasks_complete ? `${check} needs every task checked` : null,
+            step.to.length ? `Next: ${step.to.join(', ')}` : null, step.description || null].filter(Boolean).join('\n') || null }, on ? on.label : step.name)];
+      }),
       guessed ? h('span', { class: 'muted wf-note' }, '(guessed: defaults not readable)') : null);
   }
 
@@ -2255,13 +2461,14 @@
     const parentRel = S.schema.parent_relation;
     const details = h('fieldset', null, h('legend', null, 'Details'), h('dl', { class: 'kv' },
       h('dt', null, 'Type'), h('dd', null, `${t.label} (${t.prefix})`),
-      h('dt', null, 'Status'), h('dd', null, d.status || h('span', { class: 'muted' }, '(none)')),
+      h('dt', null, 'Status'), h('dd', null, d.status ? withStored(labelIn(t, d.status), d.status) : h('span', { class: 'muted' }, '(none)')),
       h('dt', null, 'Layout'), h('dd', null, humanize(d.layout)),
       h('dt', null, 'File'), h('dd', null, h('button', { class: 'link', type: 'button', title: d.path, onclick: () => openDoc('sdlc', d.path) }, basename(d.path))),
       t.relations_out.includes(parentRel) || d.parent ? [h('dt', null, humanize(parentRel)), h('dd', null, d.parent ? entLink(d.parent) : h('span', { class: 'muted' }, '(none)'))] : null,
       t.flags.schedulable ? [h('dt', null, 'Roadmap'), h('dd', null, d.placement ? `${humanize(d.placement.horizon)} #${d.placement.position}` : h('span', { class: 'muted' }, 'Not scheduled'))] : null));
-    const fields = t.fields.length ? h('fieldset', null, h('legend', null, 'Fields'),
-      h('dl', { class: 'kv' }, t.fields.map((f) => [h('dt', null, humanize(f.name)), fieldCellEditable(f, d, ctx, host)]))) : null;
+    const own = t.fields.filter((f) => !f.managed);  // the rest have boxes of their own
+    const fields = own.length ? h('fieldset', null, h('legend', null, 'Fields'),
+      h('dl', { class: 'kv' }, own.map((f) => [h('dt', null, humanize(f.name)), fieldCellEditable(f, d, ctx, host)]))) : null;
     const byKind = new Map();
     for (const r of d.relations) { const k = r.direction === 'out' ? `→ ${humanize(r.kind)}` : `← ${humanize(r.inverse || r.kind + ' (from)')}`; if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(r.id); }
     const links = h('fieldset', null, h('legend', null, 'Connections'), byKind.size
@@ -2284,7 +2491,7 @@
       h('p', { class: 'muted', style: { margin: '6px 0 0' } }, 'Computed from the relation graph by szsdlc; never stored.')) : null;
     const traits = h('details', { class: 'traits' }, h('summary', null, `What a ${t.label.toLowerCase()} can do`),
       h('div', { class: 'trait-list' }, Object.keys(FLAG_LABELS).map((k) => check(t.flags[k], FLAG_LABELS[k], t.flag_source?.[k]))));
-    const aside = h('aside', { class: 'facts' }, details, derived, fields, links, traits);
+    const aside = h('aside', { class: 'facts' }, details, assignmentBox(d, t), reviewBox(d, t), derived, fields, links, traits);
     const savedW = +store.get('factsWidth');
     if (savedW) aside.style.width = savedW + 'px';
     const handle = h('div', { class: 'splitter', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize the details panel', tabindex: '0' });
@@ -2303,7 +2510,7 @@
   const STATUS_PAL = ['#000080', '#008080', '#808000', '#800080', '#008000', '#800000', '#404040'];
   function statusBar(rows, { compact = false } = {}) {
     const counts = new Map();
-    rows.forEach((r) => counts.set(r.status || '(none)', (counts.get(r.status || '(none)') || 0) + 1));
+    rows.forEach((r) => { const s = statusLabel(r) || '(none)'; counts.set(s, (counts.get(s) || 0) + 1); });
     const total = rows.length || 1;
     const order = [...counts.keys()];
     const bar = h('div', { class: 'stackbar' + (compact ? ' mini' : ''), role: 'img', 'aria-label': order.map((s) => `${s}: ${counts.get(s)}`).join(', ') },
@@ -2494,12 +2701,12 @@
       const title = r ? plain(r.title) : 'not found in this project';
       const short = title.length > 30 ? title.slice(0, 29) + '…' : title;
       parts.push(`<g class="gnode${isC ? ' center' : ''}${r ? '' : ' dangling'}${outside.has(k) ? ' outside' : ''}${r && isClosed(r) ? ' done' : ''}" data-k="${esc(k)}" tabindex="0" role="link" aria-label="${esc((r ? r.id : k) + ': ' + title)}">`,
-        `<title>${esc((r ? r.id : k) + ' — ' + title + (r && r.status ? ` (${r.status})` : ''))}</title>`,
+        `<title>${esc((r ? r.id : k) + ' — ' + title + (r && r.status ? ` (${statusLabel(r)})` : ''))}</title>`,
         `<rect class="gbox" x="${p.x}" y="${p.y}" width="${NW}" height="${NH}"/>`,
         `<path class="hi" d="M${p.x + .5},${p.y + NH - .5} V${p.y + .5} H${p.x + NW - .5}"/><path class="lo" d="M${p.x + NW - .5},${p.y + .5} V${p.y + NH - .5} H${p.x + .5}"/>`,
         `<svg x="${p.x + 6}" y="${p.y + 6}" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">${(ICONS[iname] || ICONS.doc)(icol)}</svg>`,
         `<text class="gid" x="${p.x + 27}" y="${p.y + 18}">${esc(r ? r.id : k)}</text>`,
-        r && r.status ? `<text class="gstatus" x="${p.x + NW - 7}" y="${p.y + 18}" text-anchor="end">${esc(r.status)}</text>` : '',
+        r && r.status ? `<text class="gstatus" x="${p.x + NW - 7}" y="${p.y + 18}" text-anchor="end">${esc(statusLabel(r))}</text>` : '',
         `<text class="gtitle" x="${p.x + 8}" y="${p.y + 36}">${esc(short)}</text></g>`);
     }
     parts.push('</svg>');
@@ -2619,8 +2826,7 @@
   // offers: Details (a table), Board (a column per group) and Graph (nodes and
   // edges). The choice and the grouping are remembered per folder.
   function isClosed(r) {
-    const st = typeOf(r).workflow.statuses.find((s) => s.name === r.status);
-    return !!(st && st.terminal);
+    return !!stateOf(r)?.terminal;
   }
   const VIEWS = [['details', 'Details', 'details'], ['board', 'Board', 'board'], ['graph', 'Graph', 'graphv']];
   function groupOptions(rows) {
@@ -2631,17 +2837,23 @@
     if (S.roadmaps.length && rows.some((r) => typeOf(r).flags.schedulable || r.placement)) opts.push(['horizon', 'Roadmap horizon']);
     if (rows.some((r) => (r.tags || []).length)) opts.push(['tag', 'Tag']);
     const seen = new Set();
-    for (const t of types) for (const f of t.fields) if (!seen.has(f.name) && ['string', 'date', 'number', 'ref', 'bool', 'list'].includes(f.kind)) { seen.add(f.name); opts.push(['f:' + f.name, humanize(f.name)]); }
+    for (const t of types) for (const f of t.fields) if (!seen.has(f.name) && !isRecords(f) && ['string', 'date', 'number', 'ref', 'bool', 'list'].includes(f.kind)) { seen.add(f.name); opts.push(['f:' + f.name, humanize(f.name)]); }
     return opts;
   }
   // Columns for a grouping, in a meaningful order, and which column(s) a row falls in.
   function groupSpec(rows, group) {
     const NONE = '\u0000none';
     if (group === 'status') {
-      const order = [];
-      for (const p of [...new Set(rows.map((r) => r.type))]) for (const s of S.types.get(p).workflow.statuses) if (!order.some((o) => o.name === s.name)) order.push(s);
-      const open = order.filter((s) => !s.terminal), term = order.filter((s) => s.terminal);
-      return { cols: [...open, ...term].map((s) => ({ key: s.name, label: s.name, terminal: s.terminal })).concat(rows.some((r) => !r.status) ? [{ key: NONE, label: '(no status)' }] : []), of: (r) => [r.status || NONE] };
+      // A column per step. Types that name a step alike share it, and its phases.
+      const cols = new Map();
+      for (const p of new Set(rows.map((r) => r.type))) for (const s of S.types.get(p).workflow.statuses) {
+        if (!cols.has(s.step)) cols.set(s.step, { key: s.step, label: s.step, terminal: s.terminal, phases: [] });
+        const c = cols.get(s.step);
+        if (s.phase && !c.phases.includes(s.phase)) c.phases.push(s.phase);
+      }
+      const all = [...cols.values()];
+      return { cols: [...all.filter((c) => !c.terminal), ...all.filter((c) => c.terminal)].concat(rows.some((r) => !r.status) ? [{ key: NONE, label: '(no status)' }] : []),
+        of: (r) => [stateOf(r)?.step || r.status || NONE] };
     }
     if (group === 'type') return { cols: S.schema.types.filter((t) => rows.some((r) => r.type === t.prefix)).map((t) => ({ key: t.prefix, label: t.plural, icon: typeIcon(t) })), of: (r) => [r.type] };
     if (group === 'parent') {
@@ -2667,6 +2879,14 @@
     return groupSpec(rows, 'status');
   }
 
+  // The steps and phases a set of items can be narrowed to: none where no type in it has phases.
+  function stepsAndPhases(rows) {
+    const flows = [...new Set(rows.map((r) => r.type))].map((p) => S.types.get(p).workflow);
+    const all = flows.flatMap((f) => f.steps);
+    if (!all.some((s) => s.phases.length)) return null;
+    return { step: [...new Set(all.map((s) => s.name))], phase: ['queued', 'active', 'finished'].filter((p) => all.some((s) => s.phases.some((x) => x.phase === p))) };
+  }
+
   function collectionView(rows, { key, host, columns = null, defaultView = 'details', defaultGroup = 'status', action = null }) {
     const root = h('div', { class: 'collection' });
     let view = store.get('view:' + key) || defaultView;
@@ -2674,6 +2894,15 @@
     const options = groupOptions(rows);
     if (!options.some(([g]) => g === group)) group = options.some(([g]) => g === defaultGroup) ? defaultGroup : 'status';
     let linked = store.get('linked:' + key) !== '0';
+    // Narrowed to a step, a phase, or both. A remembered one that is not here narrows nothing.
+    const offered = stepsAndPhases(rows);
+    const only = Object.fromEntries(['step', 'phase'].map((k) => { const v = store.get(`${k}:${key}`); return [k, offered?.[k].includes(v) ? v : '']; }));
+    const narrowed = () => rows.filter((r) => { const s = stateOf(r); return (!only.step || s?.step === only.step) && (!only.phase || s?.phase === only.phase); });
+    function narrowBy(k, label) {
+      const id = uid();
+      return [h('label', { for: id }, label), h('select', { class: 'field sel', id, onchange: (e) => { only[k] = e.target.value; store.set(`${k}:${key}`, only[k]); draw(); } },
+        h('option', { value: '' }, 'All'), offered[k].map((v) => h('option', { value: v, selected: v === only[k] || null }, k === 'phase' ? humanize(v) : v)))];
+    }
     const open = (r) => (host && host.navigate ? host.navigate('item:' + r.id) : openItem(r.id, root));
     const body = h('div', { class: 'coll-body' });
     const bar = h('div', { class: 'toolbar wrap viewbar' });
@@ -2688,14 +2917,16 @@
           options.map(([g, label]) => h('option', { value: g, selected: g === group || null }, label)))] : null,
         view === 'graph' ? h('label', { class: 'row', for: chkId, title: 'Also draw the items outside this folder that these items link to' },
           h('input', { type: 'checkbox', id: chkId, checked: linked || null, onchange: (e) => { linked = e.target.checked; store.set('linked:' + key, linked ? '1' : '0'); draw(); } }), 'Include linked items') : null,
+        offered ? [...narrowBy('step', 'Step'), ...narrowBy('phase', 'Phase')] : null,
         h('span', { class: 'grow' }),
-        h('span', { class: 'muted' }, `${rows.length} item(s)`)].flat(2).filter((x) => x != null));
+        h('span', { class: 'muted' }, only.step || only.phase ? `${narrowed().length} of ${rows.length} item(s)` : `${rows.length} item(s)`)].flat(2).filter((x) => x != null));
     }
     function draw() {
       drawBar();
-      if (view === 'board') body.replaceChildren(boardView(rows, { group, key, open, hideClosed: host?.hideClosed }));
-      else if (view === 'graph') body.replaceChildren(setGraph(rows, { linked, open, hideClosed: host?.hideClosed }));
-      else body.replaceChildren(listView({ columns: columns || mixedColumns(), rows, onOpen: open, sortKey: key, empty: host?.hideClosed ? 'Nothing here that is still open.' : 'This folder is empty.' }));
+      const shown = narrowed();
+      if (view === 'board') body.replaceChildren(boardView(shown, { group, key, open, hideClosed: host?.hideClosed, step: only.step }));
+      else if (view === 'graph') body.replaceChildren(setGraph(shown, { linked, open, hideClosed: host?.hideClosed }));
+      else body.replaceChildren(listView({ columns: columns || mixedColumns(), rows: shown, onOpen: open, sortKey: key, empty: shown.length < rows.length ? 'Nothing here at this step and phase.' : host?.hideClosed ? 'Nothing here that is still open.' : 'This folder is empty.' }));
     }
     root.append(bar, body);
     draw();
@@ -2706,7 +2937,7 @@
     const t = typeOf(r);
     const kids = childrenOf(r.id);
     const el = h('article', { class: 'card', tabindex: '0', 'data-k': normId(r.id), style: { '--stripe': hashColor(t.prefix) }, title: 'Double-click to open' },
-      h('div', { class: 'card-top' }, icon(typeIcon(t)), h('b', null, r.id), h('span', { class: 'grow' }), r.status ? h('span', { class: 'pill' + (isClosed(r) ? ' done' : '') }, r.status) : null, pos ? h('span', { class: 'pos' }, '#' + pos) : null),
+      h('div', { class: 'card-top' }, icon(typeIcon(t)), h('b', null, r.id), h('span', { class: 'grow' }), r.status ? h('span', { class: 'pill' + (isClosed(r) ? ' done' : ''), title: storedAs(statusLabel(r), r.status) }, statusLabel(r)) : null, pos ? h('span', { class: 'pos' }, '#' + pos) : null),
       h('div', { class: 'card-title' }, plain(r.title)),
       h('div', { class: 'card-meta' },
         r.progress ? miniProgress(r.progress) : null,
@@ -2716,12 +2947,28 @@
     el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(r); });
     return el;
   }
-  function boardView(rows, { group, key, open, hideClosed = false }) {
+  // What is in a column, under a heading per phase where its step has phases.
+  function columnItems(c, items, draw) {
+    if (!items.length) return h('p', { class: 'muted' }, 'Nothing here.');
+    if (!c.phases?.length) return items.map(draw);
+    const groups = [];
+    for (const phase of [null, ...c.phases]) for (const r of items) {
+      const s = stateOf(r), label = s.phase && s.label;
+      if (s.phase !== phase) continue;
+      let g = groups.find((x) => x.phase === phase && x.label === label);
+      if (!g) groups.push(g = { phase, label, items: [] });
+      g.items.push(r);
+    }
+    return groups.map((g) => h('section', { class: 'bphase' },
+      g.label ? h('h3', null, h('span', { class: 'ellip' }, g.label), h('span', { class: 'count' }, String(g.items.length))) : null, g.items.map(draw)));
+  }
+  function boardView(rows, { group, key, open, hideClosed = false, step = '' }) {
     const spec = groupSpec(rows, group);
     const canvas = h('div', { class: 'board' });
     const colsEl = h('div', { class: 'bcols' });
     const collapsedKey = (c) => `bcol:${key}:${group}:${c.key}`;
     for (const c of spec.cols) {
+      if (step && group === 'status' && c.key !== step) continue;
       let items = rows.filter((r) => spec.of(r).includes(c.key));
       if (spec.position) items.sort((a, b) => spec.position(a) - spec.position(b));
       else items.sort((a, b) => a.type.localeCompare(b.type) || (+a.id.split('-')[1] - +b.id.split('-')[1]));
@@ -2731,9 +2978,9 @@
       const colEl = h('section', { class: 'bcol' + (collapsed ? ' collapsed' : '') + (c.terminal ? ' terminal' : '') + (items.length ? '' : ' empty') },
         h('header', null,
           h('button', { class: 'bcol-toggle', type: 'button', 'aria-expanded': String(!collapsed), title: collapsed ? 'Expand this column' : 'Collapse this column',
-            onclick: () => { store.set(collapsedKey(c), collapsed ? '0' : '1'); canvas.replaceWith(boardView(rows, { group, key, open, hideClosed })); } }, collapsed ? '▸' : '▾'),
+            onclick: () => { store.set(collapsedKey(c), collapsed ? '0' : '1'); canvas.replaceWith(boardView(rows, { group, key, open, hideClosed, step })); } }, collapsed ? '▸' : '▾'),
           c.icon ? icon(c.icon) : null, h('b', { class: 'ellip' }, c.label), h('span', { class: 'count' }, String(items.length))),
-        collapsed ? null : h('div', { class: 'bcol-body' }, items.length ? items.map((r) => itemCard(r, { pos: spec.position && r.placement ? r.placement.position : null, open })) : h('p', { class: 'muted' }, 'Nothing here.')));
+        collapsed ? null : h('div', { class: 'bcol-body' }, columnItems(c, items, (r) => itemCard(r, { pos: spec.position && r.placement ? r.placement.position : null, open }))));
       colsEl.append(colEl);
     }
     if (!colsEl.children.length) colsEl.append(h('p', { class: 'muted pad' }, 'Nothing to show.'));
@@ -2983,7 +3230,7 @@
     return { pid: null, id: hsh || null };  // a bare `#WI-0029` means the current project
   }
   // What a link names after `#<project>--`: an item id, a folder node
-  // (type:EPIC, tag:x, roadmap, inbox, docs, tags, project) or doc:<root>:<path>.
+  // (type:EPIC, tag:x, roadmap, inbox, owner, docs, tags, project) or doc:<root>:<path>.
   function openTarget(target, src) {
     if (!target) return false;
     const k = normId(target);
@@ -2992,7 +3239,7 @@
     if (m) { openDoc(rootId(m[1]), m[2], { fallback: true }); return true; }
     const [kind, v] = splitNode(target);
     const ok = (kind === 'type' && S.types.has(v)) || (kind === 'tag' && S.tags.has(v))
-      || (!v && ['project', 'roadmap', 'docs', 'tags'].includes(kind)) || (target === 'inbox' && S.schema.types.some((t) => t.flags.intake));
+      || (!v && ['project', 'roadmap', 'docs', 'tags'].includes(kind)) || (target === 'inbox' && S.schema.types.some((t) => t.flags.intake)) || (target === 'owner' && S.schema.types.some(hasOwnerStep));
     if (ok) go(target, src);
     return ok;
   }
