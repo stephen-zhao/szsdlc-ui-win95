@@ -86,7 +86,8 @@
     // Take the sdlc backend's latest. Nothing is sent. A 409
     // means unsent changes would be replaced; the caller asks, then sets replace.
     refresh: (pid, replace = false) => post(P(pid) + 'refresh', { replace }),
-    // One szsdlc operation on one item: set, tag or untag. `body` carries `expect`.
+    // One szsdlc operation on one item: set, tag, untag, assign, unassign, or one
+    // of a review's (`review/claim`). `body` carries `expect`.
     edit: (pid, ref, op, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/' + op, body),
     // szsdlc sync, once: everything unsent, as one record.
     send: (pid) => post(P(pid) + 'send', {}),
@@ -159,6 +160,7 @@
     scroll: (c) => `${PAGE}${LINES}<circle cx="10.5" cy="12" r="2.5" fill="${c || '#800000'}" stroke="#000" stroke-width=".6"/>`,
     calendar: () => '<rect x="1.5" y="2.5" width="13" height="12" fill="#fff" stroke="#000"/><rect x="2" y="3" width="12" height="3" fill="#800000"/><rect x="4" y="1" width="1" height="3" fill="#000"/><rect x="11" y="1" width="1" height="3" fill="#000"/><g fill="#808080"><rect x="3" y="8" width="2" height="2"/><rect x="7" y="8" width="2" height="2"/><rect x="11" y="8" width="2" height="2"/><rect x="3" y="11" width="2" height="2"/><rect x="7" y="11" width="2" height="2"/></g><rect x="11" y="11" width="2" height="2" fill="#000080"/>',
     inbox: () => '<path d="M1.5 9.5l2-6h9l2 6v5h-13z" fill="#c0c0c0" stroke="#000"/><rect x="5" y="4" width="6" height="4" fill="#fff"/><rect x="6" y="5" width="4" height="1" fill="#808080"/><path d="M1.5 9.5h4l1 2h3l1-2h4" fill="none" stroke="#000"/>',
+    person: () => '<circle cx="8" cy="4.5" r="3" fill="#ffe0b0" stroke="#000"/><path d="M2.5 14.5c0-4 2-6 5.5-6s5.5 2 5.5 6z" fill="#000080" stroke="#000"/>',
     views: () => `${PAGE}<rect x="5" y="7" width="6" height="1" fill="#000080"/><rect x="5" y="9" width="4" height="1" fill="#000080"/><path d="M11 8.5l-2.5 3.5h2l-1 3.5 3.5-4.5h-2l1.2-2.5z" fill="#ffc000" stroke="#604000" stroke-width=".6"/>`,
     globe: () => '<circle cx="8" cy="8" r="6.5" fill="#3a78d0" stroke="#000"/><path d="M4 5h3v2h2v3H6v3H4zM10 4h2v2h-2zM10 9h3v2h-3z" fill="#3aa03a"/>',
     missing: () => `<path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#808080" stroke-dasharray="1 1"/><path d="M6 6l4 4M10 6l-4 4" stroke="#c00000" stroke-width="1.5"/>`,
@@ -491,6 +493,7 @@
     if (k === 'tag') return { key: 'tag', def: 'details' };
     if (k === 'roadmap') return { key: 'roadmap', def: 'board' };
     if (k === 'inbox') return { key: 'inbox', def: 'details' };
+    if (k === 'owner') return { key: 'owner', def: 'details' };
     return null;
   }
   function viewAsMenu(node, src) {
@@ -1013,7 +1016,7 @@
   // The workflow's own moves from here, each with its gate, then any other
   // declared status, which is a forced move and asks for a reason.
   // Those of the status itself, and of the step it leaves where they are checked there.
-  function gateHint(from, s) {
+  function gateHint(t, from, s) {
     const checked = [s, ...(from && from.step !== s.step && !s.abandoned ? [from.leaving] : [])];
     const files = [...new Set(checked.flatMap((x) => x.requires_artifact))];
     return [files.length ? `needs ${files.join(', ')}` : null,
@@ -1040,13 +1043,184 @@
   }
   function statusMenu(d, t) {
     const states = new Map(t.workflow.statuses.map((s) => [s.name, s]));
-    const moves = (states.get(d.status)?.to || []).filter((n) => states.has(n) && n !== d.status);
-    return [{ head: moves.length ? 'Move to' : 'No moves from here' },
+    const all = (states.get(d.status)?.to || []).filter((n) => states.has(n) && n !== d.status);
+    // Reviewers send work back to its author with a verdict; szsdlc refuses a move there.
+    const sentBack = (n) => stepIn(t, states.get(d.status).step).holder === 'reviewers' && stepIn(t, states.get(n).step).holder === 'author';
+    const moves = all.filter((n) => !sentBack(n)), back = moves.length < all.length && d.review?.reviewers.length;
+    return [{ head: moves.length || back ? 'Move to' : 'No moves from here' },
+      back ? { label: 'Ask for changes…', title: 'A verdict sends it back to its author', action: () => giveVerdict(d, 'request-changes') } : null,
       ...moves.map((n) => {
-        const from = states.get(d.status), to = states.get(n), hint = gateHint(from, to), [slot, why] = SLOT[slotNeeded(d, from, to)] || ['', null];
-        return { label: `${to.label}${hint ? ` (${hint})` : ''}${slot}`, title: [why, storedAs(to.label, n)].filter(Boolean).join('\n') || null, action: () => edit('set', d.id, { expect: d.hash, values: { status: n } }) };
+        const from = states.get(d.status), to = states.get(n), hint = gateHint(t, from, to), [slot, why] = SLOT[slotNeeded(d, from, to)] || ['', null];
+        const { says, asks } = moveIn(d, t, to);
+        return { label: `${says}${asks ? '…' : ''}${hint ? ` (${hint})` : ''}${slot}`, title: [why, storedAs(says, n)].filter(Boolean).join('\n') || null,
+          action: asks || (() => edit('set', d.id, { expect: d.hash, values: { status: n } })) };
       }),
       '-', { label: 'Other…', title: 'Any other status: overrides the workflow, and asks why', action: () => otherStatus(d, t) }];
+  }
+  // --------------------------------------------------- who has it, who reviews it
+  // A move in words, from who has the item in the step it goes to and how far
+  // along it is there. `asks` is the dialog of a move that takes somebody.
+  const stepIn = (t, name) => t.workflow.steps.find((s) => s.name === name);
+  const byAssignee = (t, step) => t.assignable && ['assignee', 'author'].includes(step.holder);
+  function moveIn(d, t, to) {
+    const step = stepIn(t, to.step);
+    if (to.phase === 'finished') return { says: `Finish ${step.doing}` };
+    if (to.phase && byAssignee(t, step)) {
+      const queue = to.phase === 'queued';
+      return { says: `${queue ? 'Assign for' : 'Start'} ${step.doing}`, asks: () => assignItem(d, t, { step, queue }) };
+    }
+    if (to.phase === 'active' && step.holder === 'reviewers') return { says: `Start ${step.doing}`, asks: () => claimReview(d, step.name) };
+    return { says: to.label };
+  }
+  // The ways to assign an item from where it is: to start now or later, in its
+  // own step or, once that is finished, in the next. None: not an assignee's.
+  function assignWays(d, t) {
+    const here = t.workflow.statuses.find((s) => s.name === d.status);
+    if (!t.assignable || !here || here.terminal) return [];
+    const own = stepIn(t, here.step), states = here.phase && here.phase !== 'finished' ? (byAssignee(t, own) ? own.phases.map((p) => p.status) : []) : here.to;
+    const ways = states.map((n) => t.workflow.statuses.find((s) => s.name === n))
+      .filter((s) => s && ['queued', 'active'].includes(s.phase) && byAssignee(t, stepIn(t, s.step)))
+      .map((s) => ({ step: stepIn(t, s.step), queue: s.phase === 'queued' }));
+    return ways.length || here.phase ? ways : [{ step: null, queue: false }];  // a plain status is only held
+  }
+  function whoField(value) {
+    const list = h('datalist', { id: uid() }, S.schema.people.map((p) => h('option', { value: p })));
+    const input = h('input', { class: 'field', id: uid(), list: list.id, value: value || store.get('who') || '', autocomplete: 'off' });
+    return { input, row: formRow('Who:', input, list) };
+  }
+  const formRow = (label, input, ...more) => h('label', { class: 'row', for: input.id }, h('span', null, label), input, ...more);
+  // A small form for one of these. szsdlc sends them at once, with everything
+  // unsent. `send` makes the call's body, or null while something is missing.
+  function shareDialog(d, { title, okLabel, rows, op, send, said }) {
+    const pid = S.pid;
+    const w = openWindow({ title, dialog: true, width: 460 });
+    const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
+    const ok = h('button', { class: 'btn default', type: 'button', onclick: () => run() }, okLabel);
+    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel');
+    const form = h('div', { class: 'refine share' }, msg, h('p', { class: 'drop-what' }, `${d.id}  ${plain(d.title)}`), rows,
+      unsentHere() ? h('p', { class: 'muted' }, 'szsdlc sends this at once, together with your unsent changes.') : null);
+    const inputs = () => [...form.querySelectorAll('input, select, textarea'), ok, cancel];
+    const check = () => { ok.disabled = !send(); };
+    async function run() {
+      if (ok.disabled) return;
+      const body = send();
+      msg.hidden = true;
+      inputs().forEach((x) => { x.disabled = true; });
+      let out;
+      try { out = await hub.edit(pid, d.id, op, { expect: d.hash, ...body }); } catch (err) {
+        let problem = String(err.message || err), { fix } = err;
+        // Changed elsewhere, as every heartbeat does: what was typed stays, to send again.
+        if (err.refusal?.class === 'stale_precondition' && await readAgain(pid, d)) {
+          problem = `${d.id} was changed elsewhere, so nothing was changed. The page now shows it as it is.`;
+          fix = `check it, then press ${okLabel} again`;
+        }
+        inputs().forEach((x) => { x.disabled = false; });
+        msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
+        msg.hidden = false;
+        check();
+        return;
+      }
+      if (body.who) store.set('who', body.who);
+      const notes = out.result.notes || [];
+      // Closed once the page shows the item as it is now: a step taken from the
+      // old page would be refused, as if somebody else had changed the item.
+      try { await reloadProject(pid, [said(out.result), ...notes].join('; '), out.entity); } finally { w.close(); }
+      // Every verdict is in and it has not moved: szsdlc says what is in the way.
+      const { review } = out.entity;
+      if (op.startsWith('review/') && notes.length && review?.open && review.reviewers.length && review.reviewers.every((r) => r.verdict)) {
+        messageBox({ kind: 'warn', title: `${d.id} stays in review`, text: [notes[notes.length - 1]] });
+      }
+      showLeft(pid);
+    }
+    form.addEventListener('input', check);
+    form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); run(); } });
+    w.body.append(form, h('div', { class: 'row end' }, ok, cancel));
+    check();
+    form.querySelector('input, select, textarea')?.focus();
+    return w;
+  }
+  // Brings the page, and `d` itself, up to date. False when it could not be read.
+  async function readAgain(pid, d) {
+    try {
+      await reloadProject(pid, 'Reloaded');
+      const now = await CTX.get(pid).api.entity(d.id);
+      return !!now && !!Object.assign(d, now);
+    } catch { return false; }
+  }
+  const isNow = (d, result) => `${d.id}: ${labelIn(S.types.get(d.type), result.status)}`;
+  function assignItem(d, t, only) {
+    const ways = only ? [only] : assignWays(d, t), first = ways[0].step;
+    const who = whoField(d.assignment.who || (first?.holder === 'author' ? d.assignment.author : null));
+    const way = h('select', { class: 'field', id: uid() }, ways.map((x, i) => h('option', { value: i, selected: (!x.queue && ways.findIndex((y) => !y.queue) === i) || null }, x.step ? `${x.queue ? 'Later: assign for' : 'Now: start'} ${x.step.doing}` : '')));
+    const verb = only && !only.queue ? `Start ${first.doing}` : only ? `Assign for ${first.doing}` : 'Assign';
+    return shareDialog(d, { title: `${verb}: ${d.id}`, okLabel: only && !only.queue ? 'Start' : 'Assign', op: 'assign',
+      rows: [who.row, only || !first ? null : formRow('Start:', way)],
+      send: () => { const x = ways[only ? 0 : +way.value]; return who.input.value.trim() ? { who: who.input.value.trim(), step: x.step?.name || null, queue: x.queue } : null; },
+      said: (r) => `${isNow(d, r)}, assigned to ${r.assignee}` });
+  }
+  function letGo(d) {
+    const holder = () => d.assignment.who, who = whoField(store.get('who') || holder());
+    const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: 'Why it is taken from its holder' });
+    trackDraft({ el: why, name: `Reason for taking ${d.id}`, dirty: () => !!why.value.trim() });
+    const whyRow = formRow('Reason:', why), other = () => who.input.value.trim() !== holder();
+    const send = () => {
+      whyRow.hidden = !other();
+      const name = who.input.value.trim(), reason = why.value.trim();
+      return !name || (other() && !reason) ? null : { who: name, ...(other() ? { reason } : {}) };
+    };
+    return shareDialog(d, { title: `Let go of ${d.id}`, okLabel: 'Let go', op: 'unassign', rows: [who.row, whyRow], send, said: () => `${d.id}: unassigned (was ${holder()})` });
+  }
+  function claimReview(d, step = null) {
+    const who = whoField();
+    return shareDialog(d, { title: `Review ${d.id}`, okLabel: 'Start', op: 'review/claim', rows: who.row,
+      send: () => (who.input.value.trim() ? { who: who.input.value.trim(), step } : null), said: (r) => `${isNow(d, r)}, being reviewed` });
+  }
+  const pickReviewer = (d) => h('select', { class: 'field', id: uid() }, [...d.review.reviewers].sort((a, b) => !!a.verdict - !!b.verdict || (b.who === store.get('who')) - (a.who === store.get('who')))
+    .map((r) => h('option', { value: r.who }, r.who)));
+  // Pull requests with their commits, one to a line, starting with the known ones.
+  const commitsField = (d) => h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'false', placeholder: 'owner/repo#7@1a2b3c4, one to a line' }, d.review.commits.map((c) => `${c.pr}@${c.at}`).join('\n'));
+  const linesOf = (el) => el.value.split('\n').map((x) => x.trim()).filter(Boolean);
+  function giveVerdict(d, chosen = '') {
+    const who = pickReviewer(d), at = commitsField(d);
+    const verdict = h('select', { class: 'field', id: uid() }, h('option', { value: '' }, '(choose)'), S.schema.verdicts.map((v) => h('option', { value: v, selected: v === chosen || null }, humanize(v))));
+    return shareDialog(d, { title: `Verdict on ${d.id}`, okLabel: 'Give verdict', op: 'review/verdict',
+      rows: [formRow('Reviewer:', who), formRow('Verdict:', verdict), formRow('Commits:', at)],
+      send: () => (verdict.value && linesOf(at).length ? { who: who.value, verdict: verdict.value, at: linesOf(at) } : null), said: (r) => isNow(d, r) });
+  }
+  function newCommits(d) {
+    const at = commitsField(d);
+    return shareDialog(d, { title: `New commits for ${d.id}`, okLabel: 'Update', op: 'review/update',
+      rows: [h('p', null, 'Whoever had finished looks again at a new commit.'), formRow('Commits:', at)],
+      send: () => ({ at: linesOf(at), without: d.review.commits.filter((c) => !linesOf(at).some((x) => x.startsWith(c.pr + '@'))).map((c) => c.pr) }), said: (r) => isNow(d, r) });
+  }
+  function leaveReview(d) {
+    const who = pickReviewer(d);
+    return shareDialog(d, { title: `Leave the review of ${d.id}`, okLabel: 'Leave', op: 'review/leave', rows: formRow('Reviewer:', who),
+      send: () => ({ who: who.value }), said: (r) => `${isNow(d, r)}, ${who.value} left` });
+  }
+  const actButtons = (...pairs) => (canEdit() && pairs.some(Boolean) ? h('div', { class: 'row acts' }, pairs.filter(Boolean).map(([label, action]) => h('button', { class: 'btn small', type: 'button', onclick: action }, label))) : null);
+  function assignmentBox(d, t) {
+    const a = d.assignment;
+    if (!a) return null;
+    const state = t.workflow.statuses.find((s) => s.name === d.status), taken = a.who && !a.stale && state?.phase !== 'queued';
+    const said = [['Since', a.since], ['Last seen', a.seen && new Date(a.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })], ['Session', a.session], ['Worktree', a.worktree], ['Branch', a.branch]];
+    return h('fieldset', null, h('legend', null, 'Assignment'),
+      h('dl', { class: 'kv' }, h('dt', null, 'Assignee'), h('dd', null, a.who || h('span', { class: 'muted' }, '(nobody)'), a.stale ? h('span', { class: 'muted' }, ' — not heard from; anyone may take it') : null),
+        said.filter(([, v]) => a.who && v).map(([k, v]) => [h('dt', null, k), h('dd', null, String(v))])),
+      actButtons(!taken && assignWays(d, t).length ? ['Assign…', () => assignItem(d, t)] : null, a.who ? ['Let go…', () => letGo(d)] : null));
+  }
+  function reviewBox(d, t) {
+    const r = d.review;
+    if (!r || !(r.open || r.reviewers.length || r.commits.length)) return null;  // not there yet
+    const step = stepIn(t, stateOf(d)?.step), at = r.open ? step : null;
+    const doing = { active: 'reviewing', queued: 'to look at it' };
+    return h('fieldset', null, h('legend', null, 'Review'),
+      h('dl', { class: 'kv' }, r.reviewers.length ? r.reviewers.map((x) => [h('dt', null, x.who), h('dd', null, x.verdict ? humanize(x.verdict) : doing[x.phase])]) : [h('dt', null, 'Reviewers'), h('dd', null, h('span', { class: 'muted' }, '(nobody)'))],
+        r.workers.length ? [h('dt', { title: 'They may not review it' }, 'Worked on by'), h('dd', null, r.workers.join(', '))] : null,
+        r.commits.length ? [h('dt', null, 'Commits'), h('dd', null, r.commits.map((c) => h('div', { title: c.at }, `${c.pr} at ${c.at.slice(0, 7)}`)))] : null,
+        at ? [h('dt', null, 'Takes'), h('dd', null, `${at.approvals} approval${at.approvals === 1 ? '' : 's'}, up to ${at.max_reviewers} at once`)] : null),
+      actButtons(r.open ? ['Review it…', () => claimReview(d)] : null, r.open && r.reviewers.length ? ['Verdict…', () => giveVerdict(d)] : null,
+        r.open || (r.commits.length && !stateOf(d)?.terminal) ? ['New commits…', () => newCommits(d)] : null, r.open && r.reviewers.length ? ['Leave…', () => leaveReview(d)] : null));
   }
   function otherStatus(d, t) {
     const w = openWindow({ title: `Change ${d.id}'s status`, dialog: true, width: 400 });
@@ -1777,13 +1951,15 @@
     if (typeof v === 'object') return JSON.stringify(v);
     return String(v);
   }
+  // A list szsdlc keeps for itself (reviews): shown on the item, no use as a column.
+  const isRecords = (f) => f.managed && f.kind === 'list';
   function typeColumns(t) {
     const cols = [COL.id(), COL.title(), COL.status()];
     if (t.flags.tracks_progress) cols.push(COL.progress());
     if (t.flags.can_parent) cols.push(COL.children());
     if (t.relations_out.includes(S.schema.parent_relation)) cols.push(COL.parent());
     if (t.flags.schedulable) cols.push(COL.horizon());
-    for (const f of t.fields) if (!['text', 'map'].includes(f.kind)) cols.push(COL.field(f));
+    for (const f of t.fields) if (!['text', 'map'].includes(f.kind) && !isRecords(f)) cols.push(COL.field(f));
     cols.push(COL.tags());
     return cols;
   }
@@ -1793,7 +1969,7 @@
   // The Explorer is the viewer's main window, and there may be many of them.
   // Each keeps its own location, history, tree state and remembered tabs.
   // A location is a node id:
-  //   project · type:<PREFIX> · item:<ID> · tags · tag:<name> · roadmap · inbox · docs
+  //   project · type:<PREFIX> · item:<ID> · tags · tag:<name> · roadmap · inbox · owner · docs
   const plain = (t) => String(t || '').replace(/`/g, '').replace(/\*\*/g, '');
   const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const splitNode = (node) => { const i = node.indexOf(':'); return i < 0 ? [node, ''] : [node.slice(0, i), node.slice(i + 1)]; };
@@ -1830,13 +2006,13 @@
     if (k === 'type') return S.types.get(v)?.plural || v;
     if (k === 'item') return v;
     if (k === 'tag') return '#' + v;
-    return { tags: 'Tags', roadmap: 'Roadmap', inbox: 'Inbox', docs: 'Views & documents' }[k] || node;
+    return { tags: 'Tags', roadmap: 'Roadmap', inbox: 'Inbox', owner: 'Waiting for the owner', docs: 'Views & documents' }[k] || node;
   }
   function nodeIcon(node) {
     const [k, v] = splitNode(node);
     if (k === 'type') return typeIcon(S.types.get(v));
     if (k === 'item') { const r = S.byKey.get(normId(v)); return r ? typeIcon(typeOf(r)) : 'doc'; }
-    return { project: 'computer', tags: 'tag', tag: ['folder'], roadmap: 'calendar', inbox: 'inbox', docs: 'views' }[k] || 'doc';
+    return { project: 'computer', tags: 'tag', tag: ['folder'], roadmap: 'calendar', inbox: 'inbox', owner: 'person', docs: 'views' }[k] || 'doc';
   }
   function upOf(node) {
     const [k, v] = splitNode(node);
@@ -1852,6 +2028,7 @@
     return '/project/' + node;
   }
 
+  const hasOwnerStep = (t) => t.workflow.steps.some((s) => s.holder === 'owner');
   function treeRoots({ hideClosed = false } = {}) {
     const keep = (rows) => (hideClosed ? rows.filter((r) => !isClosed(r)) : rows);
     const itemNodes = (rows, seen) => keep(rows).map((r) => {
@@ -1866,6 +2043,7 @@
       ...S.schema.types.map((t) => ({ id: 'type:' + t.prefix, label: t.plural, icon: typeIcon(t), kids: () => itemNodes(rowsOfType(t.prefix), new Set()) })),
       { id: 'roadmap', label: 'Roadmap', icon: 'calendar' },
       S.schema.types.some((t) => t.flags.intake) ? { id: 'inbox', label: 'Inbox', icon: 'inbox' } : null,
+      S.schema.types.some(hasOwnerStep) ? { id: 'owner', label: 'Waiting for the owner', icon: 'person' } : null,
       tags.length ? { id: 'tags', label: 'Tags', icon: 'tag', kids: () => tags.map((tg) => ({ id: 'tag:' + tg, label: tg, icon: ['folder'], kids: () => itemNodes(S.tags.get(tg), new Set()) })) } : null,
       { id: 'docs', label: 'Views & documents', icon: 'views' },
     ].filter(Boolean) }];
@@ -1988,7 +2166,7 @@
         const r = S.byKey.get(normId(v));
         const [ck, cv] = splitNode(cur);
         const inside = r && ((ck === 'item' && normId(r.parent) === normId(cv)) || (ck === 'type' && r.type === cv)
-          || (ck === 'tag' && (r.tags || []).includes(cv)) || ck === 'inbox' || ck === 'roadmap');
+          || (ck === 'tag' && (r.tags || []).includes(cv)) || ['inbox', 'owner', 'roadmap'].includes(ck));
         if (inside) return selPath + '/' + node;
       }
       return defaultPath(node);
@@ -2125,6 +2303,10 @@
         const types = S.schema.types.filter((t) => t.flags.intake);
         const all = S.rows.filter((r) => types.some((t) => t.prefix === r.type)), rows = visible(all);
         return { el: coll(all, { key: 'inbox', columns: types.length === 1 ? typeColumns(types[0]) : null, action: captureAction('inbox') }), status: `${rows.length} captured thought(s)${hiddenNote(all.length, rows.length)}` };
+      }
+      if (k === 'owner') {
+        const all = S.rows.filter((r) => stepIn(typeOf(r), stateOf(r)?.step)?.holder === 'owner'), rows = visible(all);
+        return { el: coll(all, { key: 'owner' }), status: `${rows.length} item(s) waiting for the owner${hiddenNote(all.length, rows.length)}` };
       }
       if (k === 'roadmap') {
         // The roadmap is the schedulable items, viewed by default as a board grouped by horizon.
@@ -2284,8 +2466,9 @@
       h('dt', null, 'File'), h('dd', null, h('button', { class: 'link', type: 'button', title: d.path, onclick: () => openDoc('sdlc', d.path) }, basename(d.path))),
       t.relations_out.includes(parentRel) || d.parent ? [h('dt', null, humanize(parentRel)), h('dd', null, d.parent ? entLink(d.parent) : h('span', { class: 'muted' }, '(none)'))] : null,
       t.flags.schedulable ? [h('dt', null, 'Roadmap'), h('dd', null, d.placement ? `${humanize(d.placement.horizon)} #${d.placement.position}` : h('span', { class: 'muted' }, 'Not scheduled'))] : null));
-    const fields = t.fields.length ? h('fieldset', null, h('legend', null, 'Fields'),
-      h('dl', { class: 'kv' }, t.fields.map((f) => [h('dt', null, humanize(f.name)), fieldCellEditable(f, d, ctx, host)]))) : null;
+    const own = t.fields.filter((f) => !f.managed);  // the rest have boxes of their own
+    const fields = own.length ? h('fieldset', null, h('legend', null, 'Fields'),
+      h('dl', { class: 'kv' }, own.map((f) => [h('dt', null, humanize(f.name)), fieldCellEditable(f, d, ctx, host)]))) : null;
     const byKind = new Map();
     for (const r of d.relations) { const k = r.direction === 'out' ? `→ ${humanize(r.kind)}` : `← ${humanize(r.inverse || r.kind + ' (from)')}`; if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(r.id); }
     const links = h('fieldset', null, h('legend', null, 'Connections'), byKind.size
@@ -2308,7 +2491,7 @@
       h('p', { class: 'muted', style: { margin: '6px 0 0' } }, 'Computed from the relation graph by szsdlc; never stored.')) : null;
     const traits = h('details', { class: 'traits' }, h('summary', null, `What a ${t.label.toLowerCase()} can do`),
       h('div', { class: 'trait-list' }, Object.keys(FLAG_LABELS).map((k) => check(t.flags[k], FLAG_LABELS[k], t.flag_source?.[k]))));
-    const aside = h('aside', { class: 'facts' }, details, derived, fields, links, traits);
+    const aside = h('aside', { class: 'facts' }, details, assignmentBox(d, t), reviewBox(d, t), derived, fields, links, traits);
     const savedW = +store.get('factsWidth');
     if (savedW) aside.style.width = savedW + 'px';
     const handle = h('div', { class: 'splitter', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize the details panel', tabindex: '0' });
@@ -2654,7 +2837,7 @@
     if (S.roadmaps.length && rows.some((r) => typeOf(r).flags.schedulable || r.placement)) opts.push(['horizon', 'Roadmap horizon']);
     if (rows.some((r) => (r.tags || []).length)) opts.push(['tag', 'Tag']);
     const seen = new Set();
-    for (const t of types) for (const f of t.fields) if (!seen.has(f.name) && ['string', 'date', 'number', 'ref', 'bool', 'list'].includes(f.kind)) { seen.add(f.name); opts.push(['f:' + f.name, humanize(f.name)]); }
+    for (const t of types) for (const f of t.fields) if (!seen.has(f.name) && !isRecords(f) && ['string', 'date', 'number', 'ref', 'bool', 'list'].includes(f.kind)) { seen.add(f.name); opts.push(['f:' + f.name, humanize(f.name)]); }
     return opts;
   }
   // Columns for a grouping, in a meaningful order, and which column(s) a row falls in.
@@ -3047,7 +3230,7 @@
     return { pid: null, id: hsh || null };  // a bare `#WI-0029` means the current project
   }
   // What a link names after `#<project>--`: an item id, a folder node
-  // (type:EPIC, tag:x, roadmap, inbox, docs, tags, project) or doc:<root>:<path>.
+  // (type:EPIC, tag:x, roadmap, inbox, owner, docs, tags, project) or doc:<root>:<path>.
   function openTarget(target, src) {
     if (!target) return false;
     const k = normId(target);
@@ -3056,7 +3239,7 @@
     if (m) { openDoc(rootId(m[1]), m[2], { fallback: true }); return true; }
     const [kind, v] = splitNode(target);
     const ok = (kind === 'type' && S.types.has(v)) || (kind === 'tag' && S.tags.has(v))
-      || (!v && ['project', 'roadmap', 'docs', 'tags'].includes(kind)) || (target === 'inbox' && S.schema.types.some((t) => t.flags.intake));
+      || (!v && ['project', 'roadmap', 'docs', 'tags'].includes(kind)) || (target === 'inbox' && S.schema.types.some((t) => t.flags.intake)) || (target === 'owner' && S.schema.types.some(hasOwnerStep));
     if (ok) go(target, src);
     return ok;
   }

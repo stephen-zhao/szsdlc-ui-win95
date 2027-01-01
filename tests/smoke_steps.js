@@ -25,7 +25,7 @@ const { chromium } = require('playwright');
     await page.goto(base);
     await page.locator(`${W} .tree .node:visible`, { hasText: 'Work items' }).first().click();
     await page.waitForSelector(`${W} .board .bcol`);
-    same(await texts(`${W} .bcol > header b`), ['groom', 'design', 'execute', 'review', 'merge', 'done', 'dropped']);
+    same(await texts(`${W} .bcol > header b`), ['groom', 'design', 'execute', 'review', 'revise', 'merge', 'done', 'dropped']);
     const groom = `${W} .bcol:has(> header b:text-is("groom"))`;
     same(await texts(`${groom} .bphase h3 .ellip`), ['To groom', 'grooming', 'groomed']);
     same(await texts(`${groom} .bphase:first-child .card b`), ['WI-0001']);
@@ -60,13 +60,13 @@ const { chromium } = require('playwright');
   await step('the strip has a box per step', async () => {
     await page.goto(`${base}#phased--WI-0004`);
     await page.waitForSelector(`${W} .wf-step.on:text-is("designing")`);
-    same(await texts(`${W} .wf-step`), ['groom', 'designing', 'execute', 'review', 'merge', 'done', 'dropped']);
+    same(await texts(`${W} .wf-step`), ['groom', 'designing', 'execute', 'review', 'revise', 'merge', 'done', 'dropped']);
   });
-  await step('moves are named by label, with what they need', async () => {
+  await step('moves are in words, with what they need', async () => {
     const groomed = await menuOf('WI-0003');
-    if (!groomed.includes('designing — schedule it first')) throw new Error(groomed.join(' | '));
+    if (!groomed.includes('Start designing… — schedule it first')) throw new Error(groomed.join(' | '));
     const design = await menuOf('WI-0004');
-    if (!design.includes('designed (needs design.md)')) throw new Error(design.join(' | '));
+    if (!design.includes('Finish designing (needs design.md)')) throw new Error(design.join(' | '));
     const review = await menuOf('WI-0005');
     if (!review.includes('To merge (needs plan.md)') || !review.includes('dropped')) throw new Error(review.join(' | '));
   });

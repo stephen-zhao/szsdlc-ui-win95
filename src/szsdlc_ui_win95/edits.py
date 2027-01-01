@@ -223,6 +223,45 @@ class Edits:
                 # it may have been about a change made behind the page's back.
                 self.project.reload()
 
+    # Assignments and reviews (WI-0140). szsdlc sends these at once, and with
+    # them everything unsent, so whoever else looks sees them.
+    def assign(self, ref: str, who: str, *, expect: str, step: str | None = None, queue: bool = False) -> Any:
+        """`szsdlc assignee set`: give an item to `who`, to start now, or later with `queue`."""
+        return self._share("assignee_set", {"ref": ref, "who": who, "step": step, "queue": queue, "expect": expect})
+
+    def unassign(self, ref: str, who: str, *, expect: str, reason: str | None = None) -> Any:
+        """`szsdlc assignee clear`: `who` lets an item go; a `reason` takes it from somebody else."""
+        return self._share("assignee_clear", {"ref": ref, "who": who, "force": reason is not None, "reason": reason,
+                                              "expect": expect})
+
+    def review_claim(self, ref: str, who: str, *, expect: str, step: str | None = None) -> Any:
+        """`szsdlc review claim`: `who` starts reviewing an item."""
+        return self._share("review_claim", {"ref": ref, "who": who, "step": step, "expect": expect})
+
+    def review_verdict(self, ref: str, who: str, verdict: str, at: Sequence[str], *, expect: str) -> Any:
+        """`szsdlc review verdict`: `who` finishes a review of the commits in `at`."""
+        return self._share("review_verdict", {"ref": ref, "who": who, "verdict": verdict, "at": list(at),
+                                              "expect": expect})
+
+    def review_update(self, ref: str, at: Sequence[str], without: Sequence[str] = (), *, expect: str) -> Any:
+        """`szsdlc review update`: the pull requests' commits now, and those no longer part of it."""
+        return self._share("review_update", {"ref": ref, "at": list(at), "without": list(without), "expect": expect})
+
+    def review_leave(self, ref: str, who: str, *, expect: str) -> Any:
+        """`szsdlc review leave`: `who` gives up a review."""
+        return self._share("review_leave", {"ref": ref, "who": who, "expect": expect})
+
+    def _share(self, op: str, params: dict) -> Any:
+        """One operation that szsdlc sends itself, so nothing of it is left to list as unsent."""
+        with self.project.lock:
+            try:
+                return sz_ops.call(op, params, str(self.project.sdlc_root))
+            finally:
+                self.project.reload()
+                # Even when refused: szsdlc sends what is unsent before it decides.
+                if not self.changes()["unsent"]:
+                    self.clear()
+
     def _call(self, op: str, params: dict) -> Any:
         """One operation, and its line in the log; the caller holds the lock and reloads."""
         result = sz_ops.call(op, params, str(self.project.sdlc_root))

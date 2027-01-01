@@ -201,6 +201,13 @@ def test_every_write_route_keeps_the_guards(served):
               ("/api/p/proj/entities/WI-0002/tag", {"expect": "h", "tags": ["x"]}),
               ("/api/p/proj/entities/WI-0002/untag", {"expect": "h", "tags": ["x"]}),
               ("/api/p/proj/entities/WI-0002/schedule", {"expect": "h", "horizon": "now"}),
+              ("/api/p/proj/entities/WI-0002/assign", {"expect": "h", "who": "ada"}),
+              ("/api/p/proj/entities/WI-0002/unassign", {"expect": "h", "who": "ada"}),
+              ("/api/p/proj/entities/WI-0002/review/claim", {"expect": "h", "who": "ada"}),
+              ("/api/p/proj/entities/WI-0002/review/verdict",
+               {"expect": "h", "who": "ada", "verdict": "approve", "at": ["acme/app#7@1a2b3c4"]}),
+              ("/api/p/proj/entities/WI-0002/review/update", {"expect": "h", "at": ["acme/app#7@1a2b3c4"]}),
+              ("/api/p/proj/entities/WI-0002/review/leave", {"expect": "h", "who": "ada"}),
               ("/api/p/proj/send", {})]
     for path, body in routes:
         assert call(served, "POST", path, body)[0] == 403, path  # no launch token
@@ -662,3 +669,48 @@ def test_the_schema_says_which_statuses_need_a_roadmap(project):
     for status in ("groomed", "ready", "planning"):
         svc.set("proj", "WI-0002", {"status": status}, expect=expect(svc, "WI-0002"))
         assert bool(needs[status]) == bool(missing(svc)), status
+
+
+# -- who has it, and who reviews it (WI-0140) ----------------------------------------
+def phased_service(phased) -> ViewerService:
+    registry = Registry()
+    registry.add(phased)
+    return ViewerService(registry)
+
+
+def test_an_item_goes_through_a_review(phased):
+    svc = phased_service(phased)
+    seen = lambda ref: svc.entity("phased", ref)["hash"]  # noqa: E731
+    given = svc.assign("phased", "WI-0001", who="lin", queue=True, expect=seen("WI-0001"))["entity"]
+    assert (given["status"], given["assignment"]["who"]) == ("groom.queued", "lin")
+    begun = svc.assign("phased", "WI-0001", who="lin", expect=given["hash"])["entity"]
+    assert begun["status"] == "groom.active"
+    with pytest.raises(Rejected) as refused:  # somebody else's, and no reason given
+        svc.unassign("phased", "WI-0001", who="ada", expect=begun["hash"])
+    assert "assigned to lin" in str(refused.value)
+    assert svc.unassign("phased", "WI-0001", who="ada", reason="on leave",
+                        expect=begun["hash"])["entity"]["assignment"]["who"] is None
+
+    with pytest.raises(Rejected) as refused:
+        svc.review_claim("phased", "WI-0005", who="ada", expect=seen("WI-0005"))
+    assert "ada worked on it" in str(refused.value) and refused.value.fix
+    back = svc.review_verdict("phased", "WI-0005", who="grace", verdict="request-changes",
+                              at=["acme/app#7@1a2b3c4"], expect=seen("WI-0005"))["entity"]
+    assert (back["status"], back["assignment"]["who"]) == ("revise.queued", "ada")
+    assert back["review"]["commits"] == [{"pr": "acme/app#7", "at": "1a2b3c4"}]
+    with pytest.raises(Stale):
+        svc.review_update("phased", "WI-0005", at=["acme/app#7@5d6e7f8"], expect="0" * 64)
+    now = svc.review_update("phased", "WI-0005", at=["acme/app#7@5d6e7f8"], expect=back["hash"])["entity"]
+    assert now["review"]["commits"] == [{"pr": "acme/app#7", "at": "5d6e7f8"}]
+    assert svc.review_leave("phased", "WI-0005", who="grace", expect=now["hash"])["entity"]["review"]["reviewers"] == []
+
+
+def test_an_assignment_is_sent_at_once_with_what_was_unsent(remote, isolated_szsdlc):  # noqa: F811
+    registry = Registry()
+    pid = registry.add(remote.as_uri())
+    svc = ViewerService(registry)
+    out = svc.tag(pid, "WI-0002", ["mine"], expect=svc.entity(pid, "WI-0002")["hash"])
+    assert out["changes"]["unsent"] and out["changes"]["edits"]
+    out = svc.assign(pid, "WI-0002", who="ada", expect=out["entity"]["hash"])
+    assert out["entity"]["assignment"]["who"] == "ada"
+    assert out["changes"] == {"unsent": False, "edits": [], "outside": False}

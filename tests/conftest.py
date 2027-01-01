@@ -102,8 +102,11 @@ PIPELINE = {
                "requires_artifact": ["design.md"], "labels": {"active": "designing", "finished": "designed"}},
     "execute": {"phases": ["queued", "active", "finished"], "to": ["review", "dropped"],
                 "labels": {"active": "executing", "finished": "executed"}},
-    "review": {"phases": ["queued", "active"], "to": ["merge", "dropped"], "requires_artifact": ["plan.md"]},
-    "merge": {"phases": ["queued"], "to": ["done", "dropped"]},
+    "review": {"phases": ["queued", "active"], "to": ["revise", "merge", "dropped"], "holder": "reviewers",
+               "requires_artifact": ["plan.md"]},
+    "revise": {"phases": ["queued", "active"], "to": ["review", "dropped"], "holder": "author",
+               "labels": {"active": "revising"}},
+    "merge": {"phases": ["queued"], "to": ["done", "dropped"], "holder": "owner"},
     "done": {"terminal": True},
     "dropped": {"terminal": True, "abandoned": True},
 }
@@ -136,7 +139,7 @@ def phased(tmp_path) -> Path:
     (home / "design.md").write_text("# Design\n", encoding="utf-8")
     szsdlc(root, "assignee", "set", "WI-0005", "--who", "ada", "--step", "execute")
     szsdlc(root, "set", "WI-0005", "status=execute.finished")
-    szsdlc(root, "assignee", "set", "WI-0005", "--who", "grace", "--step", "review")
+    szsdlc(root, "review", "claim", "WI-0005", "--who", "grace")
     return root
 
 
