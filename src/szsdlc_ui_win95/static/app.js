@@ -1091,7 +1091,8 @@
   const formRow = (label, input, ...more) => h('label', { class: 'row', for: input.id }, h('span', null, label), input, ...more);
   // A small form for one of these. szsdlc sends them at once, with everything
   // unsent. `send` makes the call's body, or null while something is missing.
-  function shareDialog(d, { title, okLabel, rows, op, send, said }) {
+  // `caughtUp` runs when the item was read again, with how it was before.
+  function shareDialog(d, { title, okLabel, rows, op, send, said, caughtUp = null }) {
     const pid = S.pid;
     const w = openWindow({ title, dialog: true, width: 460 });
     const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
@@ -1109,10 +1110,12 @@
       let out;
       try { out = await hub.edit(pid, d.id, op, { expect: d.hash, ...body }); } catch (err) {
         let problem = String(err.message || err), { fix } = err;
+        const before = { ...d };
         // Changed elsewhere, as every heartbeat does: what was typed stays, to send again.
         if (err.refusal?.class === 'stale_precondition' && await readAgain(pid, d)) {
           problem = `${d.id} was changed elsewhere, so nothing was changed. The page now shows it as it is.`;
           fix = `check it, then press ${okLabel} again`;
+          caughtUp?.(before);
         }
         inputs().forEach((x) => { x.disabled = false; });
         msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
@@ -1187,9 +1190,19 @@
       rows: [formRow('Reviewer:', who), formRow('Verdict:', verdict), formRow('Commits:', at)],
       send: () => (verdict.value && linesOf(at).length ? { who: who.value, verdict: verdict.value, at: linesOf(at) } : null), said: (r) => isNow(d, r) });
   }
+  // The box holds every pull request there is, so one recorded meanwhile joins
+  // it, or sending the box would take it off. What the person wrote stays.
+  function joinCommits(at, was, now) {
+    const line = (c) => `${c.pr}@${c.at}`, lines = linesOf(at);
+    const own = lines.filter((x) => !was.some((c) => line(c) === x));
+    const named = (c, xs) => xs.some((x) => x.startsWith(c.pr + '@'));
+    const takenOff = was.filter((c) => !named(c, lines)).map((c) => c.pr);
+    at.value = [...now.filter((c) => !named(c, own) && !takenOff.includes(c.pr)).map(line), ...own].join('\n');
+  }
   function newCommits(d) {
     const at = commitsField(d);
     return shareDialog(d, { title: `New commits for ${d.id}`, okLabel: 'Update', op: 'review/update',
+      caughtUp: (before) => joinCommits(at, before.review.commits, d.review.commits),
       rows: [h('p', null, 'Whoever had finished looks again at a new commit.'), formRow('Commits:', at)],
       send: () => ({ at: linesOf(at), without: d.review.commits.filter((c) => !linesOf(at).some((x) => x.startsWith(c.pr + '@'))).map((c) => c.pr) }), said: (r) => isNow(d, r) });
   }
@@ -1216,7 +1229,7 @@
     const doing = { active: 'reviewing', queued: 'to look at it' };
     return h('fieldset', null, h('legend', null, 'Review'),
       h('dl', { class: 'kv' }, r.reviewers.length ? r.reviewers.map((x) => [h('dt', null, x.who), h('dd', null, x.verdict ? humanize(x.verdict) : doing[x.phase])]) : [h('dt', null, 'Reviewers'), h('dd', null, h('span', { class: 'muted' }, '(nobody)'))],
-        r.workers.length ? [h('dt', { title: 'They may not review it' }, 'Worked on by'), h('dd', null, r.workers.join(', '))] : null,
+        r.workers.length ? [h('dt', { title: 'They may not review it' }, 'Executed by'), h('dd', null, r.workers.join(', '))] : null,
         r.commits.length ? [h('dt', null, 'Commits'), h('dd', null, r.commits.map((c) => h('div', { title: c.at }, `${c.pr} at ${c.at.slice(0, 7)}`)))] : null,
         at ? [h('dt', null, 'Takes'), h('dd', null, `${at.approvals} approval${at.approvals === 1 ? '' : 's'}, up to ${at.max_reviewers} at once`)] : null),
       actButtons(r.open ? ['Review it…', () => claimReview(d)] : null, r.open && r.reviewers.length ? ['Verdict…', () => giveVerdict(d)] : null,

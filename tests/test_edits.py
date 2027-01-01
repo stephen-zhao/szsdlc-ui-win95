@@ -693,7 +693,7 @@ def test_an_item_goes_through_a_review(phased):
 
     with pytest.raises(Rejected) as refused:
         svc.review_claim("phased", "WI-0005", who="ada", expect=seen("WI-0005"))
-    assert "ada worked on it" in str(refused.value) and refused.value.fix
+    assert "ada executed it" in str(refused.value) and refused.value.fix
     back = svc.review_verdict("phased", "WI-0005", who="grace", verdict="request-changes",
                               at=["acme/app#7@1a2b3c4"], expect=seen("WI-0005"))["entity"]
     assert (back["status"], back["assignment"]["who"]) == ("revise.queued", "ada")
