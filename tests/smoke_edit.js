@@ -21,6 +21,13 @@ const { chromium } = require('playwright');
   };
   const pillIs = (status) => page.waitForSelector(`${pill}:has-text("${status}")`);
 
+  // Tags the item without the page knowing, as another reader of the project would.
+  const behind = async (tag) => page.evaluate(async ([p, token, added]) => {
+    const d = await (await fetch(`/api/p/${p}/entities/WI-0002`)).json();
+    await fetch(`/api/p/${p}/entities/WI-0002/tag`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer-Token': token },
+      body: JSON.stringify({ expect: d.hash, tags: [added] }) });
+  }, [pid, await page.getAttribute('meta[name="viewer-token"]', 'content'), tag]);
+
   const pid = (await (await fetch(base + 'api/projects')).json())[0].id;
   await page.goto(`${base}#${pid}--WI-0002`);
   await page.waitForSelector(`${W} .item-page h2:has-text("Draw the graph")`);
@@ -100,11 +107,7 @@ const { chromium } = require('playwright');
     await page.waitForSelector(`${W} .item-page .meta .chip:has-text("Now #1")`);
   });
   await step('a change made behind the page is never overwritten', async () => {
-    await page.evaluate(async ([p, token]) => {
-      const d = await (await fetch(`/api/p/${p}/entities/WI-0002`)).json();
-      await fetch(`/api/p/${p}/entities/WI-0002/tag`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer-Token': token },
-        body: JSON.stringify({ expect: d.hash, tags: ['behind'] }) });
-    }, [pid, await page.getAttribute('meta[name="viewer-token"]', 'content')]);
+    await behind('behind');
     await move('dropped');
     await page.waitForSelector('.window.dialog:has-text("This item changed on disk. Reload?")');
     await page.click('.window.dialog button:has-text("Yes")');
@@ -115,8 +118,23 @@ const { chromium } = require('playwright');
     await move('Other…');
     await page.selectOption('.window.dialog select', 'idea');
     if (!(await page.isDisabled('.window.dialog button:has-text("Move")'))) throw new Error('Move is enabled without a reason');
-    await page.fill('.window.dialog textarea', 'replanned from scratch');
-    await page.click('.window.dialog button:has-text("Move")');
+    // Refused, or changed elsewhere: it stays open, with what was typed.
+    const box = '.window.dialog', kept = async (status) => {
+      const now = [await page.inputValue(`${box} select`), await page.inputValue(`${box} textarea`)];
+      if (now[0] !== status || now[1] !== 'replanned from scratch') throw new Error(`the dialog lost what was typed: ${now}`);
+    };
+    await page.fill(`${box} textarea`, 'replanned from scratch');
+    await page.selectOption(`${box} select`, 'planned');
+    await page.click(`${box} button:has-text("Move")`);
+    await page.waitForSelector(`${box} .editor-msg:has-text("plan.md"):has-text("Fix:")`);
+    await kept('planned');
+    await page.selectOption(`${box} select`, 'idea');
+    await behind('elsewhere');
+    await page.click(`${box} button:has-text("Move")`);
+    await page.waitForSelector(`${box} .editor-msg:has-text("was changed elsewhere"):has-text("press Move again")`);
+    await kept('idea');
+    await page.click(`${box} button:has-text("Move")`);
+    await page.waitForSelector(box, { state: 'detached' });
     await pillIs('idea');
   });
   await step('Alt+I captures an idea; an empty one is refused inside the editor', async () => {
