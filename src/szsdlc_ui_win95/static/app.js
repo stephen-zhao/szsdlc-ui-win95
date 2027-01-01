@@ -1091,7 +1091,8 @@
   const formRow = (label, input, ...more) => h('label', { class: 'row', for: input.id }, h('span', null, label), input, ...more);
   // A small form for one of these. szsdlc sends them at once, with everything
   // unsent. `send` makes the call's body, or null while something is missing.
-  function shareDialog(d, { title, okLabel, rows, op, send, said }) {
+  // `caughtUp` runs when the item was read again, and may say what it did.
+  function shareDialog(d, { title, okLabel, rows, op, send, said, caughtUp = null }) {
     const pid = S.pid;
     const w = openWindow({ title, dialog: true, width: 460 });
     const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
@@ -1113,6 +1114,8 @@
         if (err.refusal?.class === 'stale_precondition' && await readAgain(pid, d)) {
           problem = `${d.id} was changed elsewhere, so nothing was changed. The page now shows it as it is.`;
           fix = `check it, then press ${okLabel} again`;
+          const added = caughtUp?.();
+          if (added) problem += ` ${added}`;
         }
         inputs().forEach((x) => { x.disabled = false; });
         msg.replaceChildren(icon('error'), h('span', null, problem, fix ? h('span', { class: 'fix' }, ` Fix: ${fix}`) : null));
@@ -1178,20 +1181,42 @@
   const pickReviewer = (d) => h('select', { class: 'field', id: uid() }, [...d.review.reviewers].sort((a, b) => !!a.verdict - !!b.verdict || (b.who === store.get('who')) - (a.who === store.get('who')))
     .map((r) => h('option', { value: r.who }, r.who)));
   // Pull requests with their commits, one to a line, starting with the known ones.
-  const commitsField = (d) => h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'false', placeholder: 'owner/repo#7@1a2b3c4, one to a line' }, d.review.commits.map((c) => `${c.pr}@${c.at}`).join('\n'));
+  const commitLine = (c) => `${c.pr}@${c.at}`;
+  const commitsField = (d) => h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'false', placeholder: 'owner/repo#7@1a2b3c4, one to a line' }, d.review.commits.map(commitLine).join('\n'));
   const linesOf = (el) => el.value.split('\n').map((x) => x.trim()).filter(Boolean);
   function giveVerdict(d, chosen = '') {
     const who = pickReviewer(d), at = commitsField(d);
     const verdict = h('select', { class: 'field', id: uid() }, h('option', { value: '' }, '(choose)'), S.schema.verdicts.map((v) => h('option', { value: v, selected: v === chosen || null }, humanize(v))));
     return shareDialog(d, { title: `Verdict on ${d.id}`, okLabel: 'Give verdict', op: 'review/verdict',
+      // A verdict is on the commits that were read. So what is new is only named,
+      // and szsdlc refuses the verdict until the person has added it.
+      caughtUp: () => {
+        const unread = d.review.commits.map(commitLine).filter((x) => !linesOf(at).includes(x));
+        return unread.length ? `Recorded meanwhile: ${unread.join(', ')}. Read it, then put it under Commits.` : '';
+      },
       rows: [formRow('Reviewer:', who), formRow('Verdict:', verdict), formRow('Commits:', at)],
       send: () => (verdict.value && linesOf(at).length ? { who: who.value, verdict: verdict.value, at: linesOf(at) } : null), said: (r) => isNow(d, r) });
   }
+  // The box holds every pull request there is, so one recorded meanwhile joins
+  // it. What the person wrote or took off stays so; a line still as in `was` is
+  // brought up to date. Says what is new in the box.
+  const isIn = (c, lines) => lines.some((x) => x.startsWith(c.pr + '@'));
+  function joinCommits(at, was, now) {
+    const lines = linesOf(at);
+    const own = lines.filter((x) => !was.some((c) => commitLine(c) === x));
+    const takenOff = was.filter((c) => !isIn(c, lines)).map((c) => c.pr);
+    const theirs = now.filter((c) => !isIn(c, own) && !takenOff.includes(c.pr)).map(commitLine);
+    at.value = [...theirs, ...own].join('\n');
+    const added = theirs.filter((x) => !lines.includes(x));
+    return added.length ? `New under Commits: ${added.join(', ')}.` : '';
+  }
   function newCommits(d) {
     const at = commitsField(d);
+    let shown = d.review.commits;  // what the box was filled from: only these can be taken off
     return shareDialog(d, { title: `New commits for ${d.id}`, okLabel: 'Update', op: 'review/update',
+      caughtUp: () => { const added = joinCommits(at, shown, d.review.commits); shown = d.review.commits; return added; },
       rows: [h('p', null, 'Whoever had finished looks again at a new commit.'), formRow('Commits:', at)],
-      send: () => ({ at: linesOf(at), without: d.review.commits.filter((c) => !linesOf(at).some((x) => x.startsWith(c.pr + '@'))).map((c) => c.pr) }), said: (r) => isNow(d, r) });
+      send: () => ({ at: linesOf(at), without: shown.filter((c) => !isIn(c, linesOf(at))).map((c) => c.pr) }), said: (r) => isNow(d, r) });
   }
   function leaveReview(d) {
     const who = pickReviewer(d);
@@ -1216,13 +1241,13 @@
     const doing = { active: 'reviewing', queued: 'to look at it' };
     return h('fieldset', null, h('legend', null, 'Review'),
       h('dl', { class: 'kv' }, r.reviewers.length ? r.reviewers.map((x) => [h('dt', null, x.who), h('dd', null, x.verdict ? humanize(x.verdict) : doing[x.phase])]) : [h('dt', null, 'Reviewers'), h('dd', null, h('span', { class: 'muted' }, '(nobody)'))],
-        r.workers.length ? [h('dt', { title: 'They may not review it' }, 'Worked on by'), h('dd', null, r.workers.join(', '))] : null,
+        r.workers.length ? [h('dt', { title: 'They may not review it' }, 'Executed by'), h('dd', null, r.workers.join(', '))] : null,
         r.commits.length ? [h('dt', null, 'Commits'), h('dd', null, r.commits.map((c) => h('div', { title: c.at }, `${c.pr} at ${c.at.slice(0, 7)}`)))] : null,
         at ? [h('dt', null, 'Takes'), h('dd', null, `${at.approvals} approval${at.approvals === 1 ? '' : 's'}, up to ${at.max_reviewers} at once`)] : null),
       actButtons(r.open ? ['Review it…', () => claimReview(d)] : null, r.open && r.reviewers.length ? ['Verdict…', () => giveVerdict(d)] : null,
         r.open || (r.commits.length && !stateOf(d)?.terminal) ? ['New commits…', () => newCommits(d)] : null, r.open && r.reviewers.length ? ['Leave…', () => leaveReview(d)] : null));
   }
-  // The same form for a forced move, which waits to be sent as other edits do.
+  // The same form for a forced move. Whether szsdlc sends it at once depends on the move.
   function otherStatus(d, t) {
     const what = h('p', { style: { margin: '0' } }), pick = h('select', { class: 'field', id: uid() }, t.workflow.statuses.filter((s) => s.name !== d.status).map((s) => h('option', { value: s.name }, withStored(s.label, s.name))));
     const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: 'Why this move skips the workflow' });
