@@ -127,12 +127,15 @@ const { chromium } = require('playwright');
       await press('Review', 'Review it…'); await field('Who:').fill(who); await ok('Start'); await gone();
     }
     // While the verdict is written, a pull request is added and another moves on.
-    // The first joins the box. The second does not: that commit was not read.
-    await verdict('grace', 'approve', null, () => refusal('New under Commits: acme/docs#2@4444444.'),
+    // Neither was read, so both are named and the box stays as it is: a second
+    // press is refused, until the person puts them there.
+    await verdict('grace', 'approve', null, () => refusal('Recorded meanwhile: acme/app#7@6666666, acme/docs#2@4444444. Read it'),
       () => recordElsewhere('acme/app#7@6666666, acme/api#9@3333333, acme/docs#2@4444444'));
     const box = (await field('Commits:').inputValue()).split('\n').sort().join();
-    if (box !== 'acme/api#9@3333333,acme/app#7@5d6e7f8,acme/docs#2@4444444') throw new Error(`the box has ${box}`);
+    if (box !== 'acme/api#9@3333333,acme/app#7@5d6e7f8') throw new Error(`the box has ${box}`);
     await ok('Give verdict'); await refusal('acme/app#7');
+    await field('Commits:').fill('acme/app#7@6666666\nacme/api#9@3333333');
+    await ok('Give verdict'); await refusal('acme/docs#2');
     await field('Commits:').fill('acme/app#7@6666666\nacme/api#9@3333333\nacme/docs#2@4444444');
     await ok('Give verdict'); await gone();
     await verdict('lin', 'approve-with-comments');

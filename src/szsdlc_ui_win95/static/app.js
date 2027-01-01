@@ -1181,14 +1181,19 @@
   const pickReviewer = (d) => h('select', { class: 'field', id: uid() }, [...d.review.reviewers].sort((a, b) => !!a.verdict - !!b.verdict || (b.who === store.get('who')) - (a.who === store.get('who')))
     .map((r) => h('option', { value: r.who }, r.who)));
   // Pull requests with their commits, one to a line, starting with the known ones.
-  const commitsField = (d) => h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'false', placeholder: 'owner/repo#7@1a2b3c4, one to a line' }, d.review.commits.map((c) => `${c.pr}@${c.at}`).join('\n'));
+  const commitLine = (c) => `${c.pr}@${c.at}`;
+  const commitsField = (d) => h('textarea', { class: 'field', id: uid(), rows: '3', spellcheck: 'false', placeholder: 'owner/repo#7@1a2b3c4, one to a line' }, d.review.commits.map(commitLine).join('\n'));
   const linesOf = (el) => el.value.split('\n').map((x) => x.trim()).filter(Boolean);
   function giveVerdict(d, chosen = '') {
     const who = pickReviewer(d), at = commitsField(d);
     const verdict = h('select', { class: 'field', id: uid() }, h('option', { value: '' }, '(choose)'), S.schema.verdicts.map((v) => h('option', { value: v, selected: v === chosen || null }, humanize(v))));
     return shareDialog(d, { title: `Verdict on ${d.id}`, okLabel: 'Give verdict', op: 'review/verdict',
-      // A verdict is on the commits that were read, so no line is moved to a newer one.
-      caughtUp: () => joinCommits(at, [], d.review.commits),
+      // A verdict is on the commits that were read. So what is new is only named,
+      // and szsdlc refuses the verdict until the person has added it.
+      caughtUp: () => {
+        const unread = d.review.commits.map(commitLine).filter((x) => !linesOf(at).includes(x));
+        return unread.length ? `Recorded meanwhile: ${unread.join(', ')}. Read it, then put it under Commits.` : '';
+      },
       rows: [formRow('Reviewer:', who), formRow('Verdict:', verdict), formRow('Commits:', at)],
       send: () => (verdict.value && linesOf(at).length ? { who: who.value, verdict: verdict.value, at: linesOf(at) } : null), said: (r) => isNow(d, r) });
   }
@@ -1197,10 +1202,10 @@
   // brought up to date. Says what is new in the box.
   const isIn = (c, lines) => lines.some((x) => x.startsWith(c.pr + '@'));
   function joinCommits(at, was, now) {
-    const line = (c) => `${c.pr}@${c.at}`, lines = linesOf(at);
-    const own = lines.filter((x) => !was.some((c) => line(c) === x));
+    const lines = linesOf(at);
+    const own = lines.filter((x) => !was.some((c) => commitLine(c) === x));
     const takenOff = was.filter((c) => !isIn(c, lines)).map((c) => c.pr);
-    const theirs = now.filter((c) => !isIn(c, own) && !takenOff.includes(c.pr)).map(line);
+    const theirs = now.filter((c) => !isIn(c, own) && !takenOff.includes(c.pr)).map(commitLine);
     at.value = [...theirs, ...own].join('\n');
     const added = theirs.filter((x) => !lines.includes(x));
     return added.length ? `New under Commits: ${added.join(', ')}.` : '';
