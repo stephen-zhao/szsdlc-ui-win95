@@ -1099,7 +1099,7 @@
     const ok = h('button', { class: 'btn default', type: 'button', onclick: () => run() }, okLabel);
     const cancel = h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel');
     const form = h('div', { class: 'refine share' }, msg, h('p', { class: 'drop-what' }, `${d.id}  ${plain(d.title)}`), rows,
-      unsentHere() ? h('p', { class: 'muted' }, 'szsdlc sends this at once, together with your unsent changes.') : null);
+      op !== 'set' && unsentHere() ? h('p', { class: 'muted' }, 'szsdlc sends this at once, together with your unsent changes.') : null);
     const inputs = () => [...form.querySelectorAll('input, select, textarea'), ok, cancel];
     const check = () => { ok.disabled = !send(); };
     async function run() {
@@ -1247,20 +1247,18 @@
       actButtons(r.open ? ['Review it…', () => claimReview(d)] : null, r.open && r.reviewers.length ? ['Verdict…', () => giveVerdict(d)] : null,
         r.open || (r.commits.length && !stateOf(d)?.terminal) ? ['New commits…', () => newCommits(d)] : null, r.open && r.reviewers.length ? ['Leave…', () => leaveReview(d)] : null));
   }
+  // The same form for a forced move, which waits to be sent as other edits do.
   function otherStatus(d, t) {
-    const w = openWindow({ title: `Change ${d.id}'s status`, dialog: true, width: 400 });
-    const pick = h('select', { class: 'field', id: uid() }, t.workflow.statuses.filter((s) => s.name !== d.status).map((s) => h('option', { value: s.name }, withStored(s.label, s.name))));
+    const what = h('p', { style: { margin: '0' } }), pick = h('select', { class: 'field', id: uid() }, t.workflow.statuses.filter((s) => s.name !== d.status).map((s) => h('option', { value: s.name }, withStored(s.label, s.name))));
     const why = h('textarea', { class: 'field', id: uid(), rows: '3', placeholder: 'Why this move skips the workflow' });
-    const ok = h('button', { class: 'btn default', type: 'button', disabled: true,
-      onclick: () => { w.close(); edit('set', d.id, { expect: d.hash, values: { status: pick.value }, force: true, reason: why.value.trim() }); } }, 'Move');
-    why.addEventListener('input', () => { ok.disabled = !why.value.trim(); });
     trackDraft({ el: why, name: `Reason for changing ${d.id}'s status`, dirty: () => !!why.value.trim() });
-    w.body.append(h('div', { class: 'dialog-body' }, icon('warn', 32), h('div', { class: 'grow', style: { display: 'grid', gap: '6px' } },
-      h('p', null, `Moving to a status the workflow does not offer from ${labelIn(t, d.status)} is recorded as forced, with your reason. A gate still applies.`),
-      h('label', { class: 'row', for: pick.id }, h('span', { style: { width: '60px' } }, 'Status:'), pick),
-      h('label', { for: why.id }, 'Reason:'), why)),
-    h('div', { class: 'row end' }, ok, h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel')));
-    pick.focus();
+    return shareDialog(d, { title: `Change ${d.id}'s status`, okLabel: 'Move', op: 'set',
+      rows: [what, formRow('Status:', pick), formRow('Reason:', why)],
+      send: () => {  // also asked when the item was read again: it may have moved
+        what.textContent = `Moving to a status the workflow does not offer from ${labelIn(t, d.status)} is recorded as forced, with your reason. A gate still applies.`;
+        return why.value.trim() ? { values: { status: pick.value }, force: true, reason: why.value.trim() } : null;
+      },
+      said: (r) => `${r.id}: ${changeWords('set', { result: r })}` });
   }
   // Tags: × removes one; + Tag opens a field that suggests the project's tags.
   function tagChips(d, host) {
