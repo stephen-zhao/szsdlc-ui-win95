@@ -58,14 +58,33 @@ def test_on_windows_only_a_native_program_and_never_the_current_directory(comput
     assert runners.find_claude(windows=True) == str(npm / "claude.exe")
 
 
-def test_the_name_alone_never_finds_a_program_in_the_current_directory(monkeypatch):
-    """What Windows' own search finds first, when no Claude Code is installed."""
+@pytest.mark.parametrize("name", ["claude", "claude.exe", "Claude", "my-claude"])
+def test_a_name_never_finds_a_program_in_the_current_directory(computer, monkeypatch, name):
+    """What Windows' own search finds first, whatever the spelling."""
+    from agent_gateway import targets
+
+    which = targets.shutil.which
+    here = program(computer / "here" / (name if name.endswith(".exe") or os.name != "nt" else f"{name}.exe"))
+
+    def as_windows(cmd, *args, **kwargs):
+        return here if not os.path.dirname(cmd) else which(cmd, *args, **kwargs)
+    monkeypatch.setattr(targets.shutil, "which", as_windows)
+    monkeypatch.setattr(targets, "find_claude", lambda: None)
+    monkeypatch.chdir(computer / "here")
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", str(computer / "bin")]))
+    assert targets.find(name) is None
+    installed = program(computer / "bin" / Path(here).name)
+    assert os.path.normcase(targets.find(name)) == os.path.normcase(installed)
+    assert targets.find(here) == here  # a path is what the person named
+
+
+def test_npms_script_is_found_so_that_it_can_be_refused(computer, monkeypatch):
     from agent_gateway import targets
 
     monkeypatch.setattr(targets, "find_claude", lambda: None)
-    for found, used in (("here/claude.exe", False), ("npm/claude.cmd", True), (None, False)):
-        monkeypatch.setattr(targets.shutil, "which", lambda program: found)
-        assert (targets.find("claude") is not None) is used, found
+    monkeypatch.setenv("PATH", str(computer / "npm"))
+    script = program(computer / "npm" / ("claude.cmd" if os.name == "nt" else "claude"))
+    assert os.path.normcase(targets.find("claude")) == os.path.normcase(script)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the places are a Mac's and Linux's")

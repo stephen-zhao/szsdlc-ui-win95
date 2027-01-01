@@ -12,8 +12,9 @@ const { chromium } = require('playwright');
   const page = await browser.newPage({ viewport: { width: 1366, height: 860 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  // 409 is a name that is out of date, and 404 a conversation on the other computer: the page handles both.
-  page.on('console', (m) => m.type() === 'error' && !/status of (409|404)/.test(m.text()) && errors.push(m.text()));
+  // 409 is a name that is out of date, 404 a conversation on the
+  // other computer, and 502 a turn that failed: the page handles them.
+  page.on('console', (m) => m.type() === 'error' && !/status of (409|404|502)/.test(m.text()) && errors.push(m.text()));
   page.setDefaultTimeout(8000);
   await page.addInitScript(() => { try { localStorage.setItem('szv:welcome', '0'); localStorage.setItem('szv:autoRefresh', '0'); } catch { /* ignore */ } });
   const step = async (name, fn) => { try { await fn(); } catch (e) { throw new Error(`${name}: ${e.message}`); } };
@@ -21,7 +22,12 @@ const { chromium } = require('playwright');
   const offer = '.item-page .head-actions button:has-text("✦ Refine…")';
   const draft = `${W} button:text-is("✦ Draft")`;
   const runsOn = (name) => page.waitForSelector(`${W} .statusbar:has-text("Runs on ${name}")`);
-  const back = () => page.evaluate(() => dispatchEvent(new Event('focus')));  // the person comes back to the page
+  const back = async () => {  // the person comes back to the page
+    const asked = page.waitForResponse(/\/api\/meta$/).then((r) => r.finished());
+    await page.evaluate(() => dispatchEvent(new Event('focus')));
+    await asked;
+    await page.evaluate(() => new Promise((r) => { setTimeout(r, 50); }));  // and the page has read it
+  };
   const pid = (await (await fetch(base + 'api/projects')).json())[0].id;
 
   await page.goto(`${base}#${pid}--IDEA-0001`);
@@ -65,6 +71,30 @@ const { chromium } = require('playwright');
     await outside('turn off');
     await back();
     await page.waitForSelector(offer, { state: 'detached' });
+  });
+  // A turn that began on the old box, and a move to the new one that the page hears of meanwhile.
+  const movedDuringATurn = async () => {
+    await outside('turn on a slow one');
+    await back();
+    await runsOn('old box');
+    await page.fill(say, 'Slowly');
+    await page.click(`${W} button:text-is("✦ Reply")`);
+    await outside('wait for the slow turn');
+    await outside('move');
+    await back();
+    await runsOn('old box');  // still: it ends where it began
+  };
+  await step('a turn that fails after a move says why, and the name follows', async () => {
+    await movedDuringATurn();
+    await outside('let it fail');
+    await page.waitForSelector(`${W} .editor-msg:has-text("Not logged in on old box"):has-text("goes to new box"):has-text("Log in there")`);
+    await runsOn('new box');
+  });
+  await step('after Stop the name follows too', async () => {
+    await movedDuringATurn();
+    await page.click(`${W} button:text-is("Stop")`);
+    await runsOn('new box');
+    await page.waitForSelector(`${W} .editor-msg:has-text("now runs on new box, not on old box")`);
   });
   await browser.close();
   if (errors.length) throw new Error(`page errors: ${errors.join('; ')}`);

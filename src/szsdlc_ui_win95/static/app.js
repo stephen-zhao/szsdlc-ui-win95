@@ -1677,7 +1677,7 @@
       const began = Date.now(), secs = h('span', { 'aria-hidden': 'true' }, '0 s');  // not read out each second
       mine.timer = setInterval(() => { secs.textContent = `${Math.round((Date.now() - began) / 1000)} s`; }, 1000);
       wait.replaceChildren(h('div', { class: 'progress working', 'aria-hidden': 'true' }, h('b')), h('span', { class: 'grow' }, session ? 'Working on it… ' : 'Drafting… ', secs),
-        h('button', { class: 'btn small', type: 'button', title: 'Stop the agent. The draft stays as it is', onclick: () => { settle(); paint(); say.focus(); } }, 'Stop'));
+        h('button', { class: 'btn small', type: 'button', title: 'Stop the agent. The draft stays as it is', onclick: () => { settle(); w.agentsChanged(); paint(); say.focus(); } }, 'Stop'));
       wait.hidden = false;
       waiting = mine;
       msg.hidden = true;
@@ -1696,7 +1696,9 @@
       if (waiting !== mine) return;  // stopped, or the window was closed
       settle();
       if (failed) {
-        if (!w.agentsChanged()) show(String(failed.message || failed), failed.fix);
+        const moved = w.agentsChanged();
+        if (!moved) show(String(failed.message || failed), failed.fix);
+        else if (failed.status !== 409) show(`${failed.message || failed} What you send next goes to ${where}.`, failed.fix);
         paint(); focusSay();
         return;
       }

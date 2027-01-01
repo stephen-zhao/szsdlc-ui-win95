@@ -163,13 +163,24 @@ def test_refining_with_an_agent_in_a_real_browser(remote, claude, monkeypatch): 
 
 def test_agentic_actions_turned_on_moved_and_off_in_a_real_browser(project):
     """The page follows what the desktop app does to them while it is open, and never names the wrong computer."""
+    from szsdlc_ui_win95.services import Unavailable
     from test_assist import Scripted, drafted, item
     if not _playwright_available():
         if os.environ.get("SZUI_REQUIRE_BROWSER"):
             pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
         pytest.skip("node playwright is not installed")
     old, new = Scripted(), Scripted(drafted(item()))
-    old.where, new.where = lambda feature: "old box", lambda feature: "new box"
+    began, fail = threading.Event(), threading.Event()
+
+    class Slow(Scripted):
+        def turn(self, brief, message, session=None, cancel=None):
+            began.set()
+            while not (fail.wait(0.05) or cancel.is_set()):
+                pass
+            raise Unavailable("It did not answer", "Not logged in on old box.", fix="Log in there.")
+
+    slow = Slow()
+    old.where, new.where, slow.where = lambda feature: "old box", lambda feature: "new box", lambda feature: "old box"
     registry = Registry()
     registry.add(project)
     server = make_server(registry, "127.0.0.1", 0)
@@ -180,10 +191,19 @@ def test_agentic_actions_turned_on_moved_and_off_in_a_real_browser(project):
         assist.use(old)
         assist.pending = False
 
+    def turn_on_slow():
+        began.clear()
+        fail.clear()
+        assist.use(slow)
+
+    def wait_for_slow():
+        assert began.wait(20)
+
     def ran(times):
         assert (len(old.asked), len(new.asked)) == (0, times)
 
     steps = {"turn on": turn_on, "move": lambda: assist.use(new), "move back": lambda: assist.use(old),
+             "turn on a slow one": turn_on_slow, "wait for the slow turn": wait_for_slow, "let it fail": fail.set,
              "turn off": lambda: assist.use(None), "check that nothing ran": lambda: ran(0),
              "check that it ran on the new box": lambda: ran(1), "check that nothing more ran": lambda: ran(1)}
     threading.Thread(target=server.serve_forever, daemon=True).start()

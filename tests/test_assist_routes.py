@@ -12,7 +12,7 @@ from conftest import refuse_tag, szsdlc
 from szsdlc_ui_win95.project import Project
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import make_server
-from szsdlc_ui_win95.services import Turn, Unavailable
+from szsdlc_ui_win95.services import AssistService, Turn, Unavailable
 from szsdlc_ui_win95.web.map_requests import MAX_DRAFT
 from szsdlc_ui_win95.web.wire_model import AssistApplyResponse, AssistTurnResponse
 from test_assist import Scripted, drafted, item
@@ -71,6 +71,22 @@ def test_a_name_that_is_out_of_date_is_a_409_and_sends_nothing(project):
         status, _, problem = post(REFINE, {"on": "an old name"})
         assert status == 409 and "not on an old name" in problem["detail"] and not agent.asked
         assert post(REFINE, {"on": "the test's computer"})[0] == 200
+
+
+def test_an_answer_put_together_while_they_are_turned_on_has_the_page_ask_again(project, monkeypatch):
+    with serving(project, assistant=None) as (_, _, server):
+        server.assist.pending = True
+        places = AssistService.places
+
+        def turned_on_meanwhile(self):
+            before = places(self)
+            self.use(Scripted())
+            self.pending = False
+            return before
+        monkeypatch.setattr(AssistService, "places", turned_on_meanwhile)
+        first = call(server, "GET", "/api/meta")[2]
+        assert (first["agentic"], first["agents_pending"]) == (False, True)
+        assert call(server, "GET", "/api/meta")[2]["agentic"]
 
 
 def test_a_reply_that_only_talks_has_no_draft(project):

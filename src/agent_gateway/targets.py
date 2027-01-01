@@ -31,7 +31,7 @@ from typing import Any
 
 from .assistant import Assistant
 from .contract import AssistantError, Feature, Turn
-from .runners import Local, Runner, find_claude, is_script
+from .runners import Local, Runner, find_claude
 
 KINDS = {"local": {"kind", "claude", "directory"}, "ssh": {"kind", "host", "claude", "directory"}}
 
@@ -129,13 +129,13 @@ def _runner(name: str, table: Mapping[str, Any]) -> Runner:
 
 def find(program: str) -> str | None:
     """The full path of a program on this computer, named by path or as the PATH has it. None when there is none."""
-    if program == "claude":
-        found = find_claude()
-        if found is None:
-            # npm's script, which is refused later with what to do. Nothing else found this way is used: on Windows
-            # it searches the current directory first, which somebody else may have filled.
-            script = shutil.which(program)
-            found = script if script and is_script(script) else None
-        return str(Path(found).absolute()) if found else None
-    found = shutil.which(os.path.expanduser(program))
+    found = find_claude() if program == "claude" else None
+    program = os.path.expanduser(program)
+    if found is None and os.path.dirname(program):
+        found = shutil.which(program)
+    elif found is None:
+        # Folder by folder: given only a name, Windows would search the current directory first, which somebody
+        # else may have filled. npm's script for `claude` is found too, and refused later with what to do.
+        folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(p)]
+        found = next(filter(None, (shutil.which(os.path.join(folder, program)) for folder in folders)), None)
     return str(Path(found).absolute()) if found else None
