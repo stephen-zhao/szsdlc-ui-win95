@@ -25,7 +25,10 @@
   --warn: #806000;
   --bad: #900000;
   --font-ui: Tahoma, "MS Sans Serif", "Segoe UI", "DejaVu Sans", Verdana, Arial, sans-serif;
-  --font-doc: "Times New Roman", Times, "Liberation Serif", "DejaVu Serif", serif;
+  /* Each system's own good serif: Windows, macOS and iOS, then Linux. */
+  --font-doc: Cambria, Charter, "Noto Serif", "Liberation Serif", "DejaVu Serif", serif;
+  /* One height of the small letters for all of them: at the same size they look up to a fifth apart. */
+  --doc-adjust: .48;
   --font-mono: "Courier New", "Lucida Console", "DejaVu Sans Mono", monospace;
   --raised: inset -1px -1px var(--dk), inset 1px 1px var(--hi), inset -2px -2px var(--lo), inset 2px 2px var(--face-hi);
   --window: inset -1px -1px var(--dk), inset 1px 1px var(--face-hi), inset -2px -2px var(--lo), inset 2px 2px var(--hi);
@@ -265,7 +268,7 @@ button.chip { cursor: pointer; }
 .big { font-size: 15px; }
 .progress.big { height: 24px; padding: 3px; }
 .progress.big > b { background: repeating-linear-gradient(90deg, var(--sel) 0 10px, transparent 10px 12px); }
-.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font: 14px/1.45 var(--font-doc); }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font: 14px/1.45 var(--font-doc); font-size-adjust: var(--doc-adjust); }
 .step { display: grid; grid-template-columns: 18px 26px minmax(0, 1fr); gap: 6px; align-items: start; padding: 6px 8px; }
 .step .check { margin-top: 3px; }
 .step-n { font: bold 11px/20px var(--font-ui); color: var(--ink-dim); text-align: right; font-variant-numeric: tabular-nums; }
@@ -357,7 +360,9 @@ button.chip { cursor: pointer; }
 /* ---- documents (GFM) -------------------------------------------------- */
 .page { flex: 1; min-height: 0; overflow: auto; background: var(--win); color: var(--ink); box-shadow: var(--sunken); padding: 2px; }
 .page-inner { padding: 14px 22px 28px; max-width: 78ch; }
-.md { font: 15px/1.5 var(--font-doc); overflow-wrap: break-word; }
+.md { font: 15px/1.5 var(--font-doc); font-size-adjust: var(--doc-adjust); overflow-wrap: break-word; }
+/* What is set in another font inside a document keeps its own size. */
+.md :is(h1, h2, h3, h4, h5, h6, pre, code, table, a.ent) { font-size-adjust: none; }
 .md > :first-child { margin-top: 0; }
 .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-family: var(--font-ui); line-height: 1.25; margin: 1.3em 0 .5em; text-wrap: balance; }
 .md h1 { font-size: 20px; padding-bottom: 4px; box-shadow: 0 2px 0 -1px var(--lo); }
