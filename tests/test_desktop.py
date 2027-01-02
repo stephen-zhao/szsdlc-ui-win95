@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -176,6 +179,29 @@ def test_quit_needs_the_launch_token_and_a_launcher_that_allows_it():
         finally:
             server.shutdown()
             server.server_close()
+
+
+def test_connections_a_browser_drops_are_neither_logged_nor_waited_for(caplog):
+    """The log is where a person looks for what went wrong, and quitting has to be quick (WI-0165)."""
+    server = make_server(Registry(), "127.0.0.1", 0)
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    for reads_the_answer in (True, False) * 5:
+        with socket.create_connection(("127.0.0.1", server.server_port), timeout=10) as browser:
+            browser.sendall(f"GET /api/meta HTTP/1.1\r\nHost: localhost:{server.server_port}\r\n\r\n".encode())
+            if reads_the_answer:
+                assert browser.recv(65536).startswith(b"HTTP/1.1 200")
+            # Closing it then resets the connection, where it would otherwise say goodbye.
+            linger = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
+            browser.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+    time.sleep(0.5)  # the server meets the resets while it runs
+    began = time.monotonic()
+    server.shutdown()
+    took = time.monotonic() - began
+    serving.join(10)
+    server.server_close()
+    assert [record.getMessage() for record in caplog.records if record.name == "asyncio"] == []
+    assert took < 2, "it waited for connections that are gone"
 
 
 def test_two_processes_end_to_end(tmp_path):
