@@ -36,6 +36,15 @@ const { chromium } = require('playwright');
     if (badge !== 'Assets') throw new Error(`a document from the asset root is badged "${badge}"`);
     await page.click('.window:has-text("guide.md - Document Viewer") .tb-btn.close');
   });
+  await step('document text is one height in any font, and the rest keeps its size (WI-0104)', async () => {
+    await page.dblclick(`${W} .item-page .lv tr:has-text("design.md")`);
+    const D = '.window:has-text("design.md - Document Viewer")';
+    await page.waitForSelector(`${D} .md h1:has-text("Design")`);
+    const adjust = (sel) => page.$eval(`${D} .md ${sel}`, (e) => getComputedStyle(e).fontSizeAdjust);
+    if (!(+(await adjust('p')) > 0)) throw new Error(`document text is not adjusted: ${await adjust('p')}`);
+    for (const sel of ['h1', 'code']) if ((await adjust(sel)) !== 'none') throw new Error(`${sel} is adjusted too: ${await adjust(sel)}`);
+    await page.click(`${D} .tb-btn.close`);
+  });
   await step('parent keeps the path', async () => {
     await page.click(`${W} .crumb-fill`);
     await page.fill(`${W} .crumb-edit`, 'proj/Epics/EPIC-0001');
