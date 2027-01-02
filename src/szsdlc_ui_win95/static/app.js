@@ -2111,7 +2111,7 @@
     const bBack = tb('back', 'Back', () => goBack()), bFwd = tb('fwd', 'Forward', () => goFwd()), bUp = tb('up', 'Up one level', () => goUp());
     // A snapshot has nothing to refresh from, so it gets no button (as it gets no menu entry).
     const bRefresh = SNAP ? null : tb('refresh', 'Refresh (F5)', () => refreshProject());
-    if (bRefresh) { bRefresh.disabled = scheduler ? scheduler.buttonDisabled() : false; w.refreshBtn = bRefresh; }
+    if (bRefresh) { bRefresh.disabled = scheduler ? scheduler.buttonDisabled() : false; w.refreshBtn = bRefresh; paintRefresh(w); bRefresh.addEventListener('pointerenter', () => paintRefresh(w)); }
     // The other half of a split button, as in Grafana: how often to refresh by itself.
     const bInterval = SNAP ? null : h('button', { class: 'tbtn interval', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
       onclick: (e) => { e.stopPropagation(); if (openMenuEl?.anchor === bInterval) closeMenus(); else popMenu(bInterval, intervalMenu()); } });
@@ -3452,7 +3452,15 @@
 
   function paintRefreshButtons() {
     const off = scheduler ? scheduler.buttonDisabled() : false;
-    for (const w of WM.list) if (w.refreshBtn) w.refreshBtn.disabled = off;
+    for (const w of WM.list) if (w.refreshBtn) { w.refreshBtn.disabled = off; paintRefresh(w); }
+  }
+  // Its tooltip says when a refresh last reached where the project is kept; one
+  // that failed leaves the time of the last that worked. Another day's says which.
+  function paintRefresh(w) {
+    const at = PROJECTS.find((p) => p.id === w.pid)?.last_refreshed;
+    const when = at && new Date(at);
+    const day = when && when.toDateString() !== new Date().toDateString() ? { day: 'numeric', month: 'short' } : {};
+    w.refreshBtn.title = 'Refresh (F5)' + (when ? `. Last refreshed ${when.toLocaleString([], { ...day, hour: 'numeric', minute: '2-digit' })}` : '');
   }
   const scheduler = SNAP ? null : window.SzRefresh.createScheduler({
     run: runRefresh, interval: 0, onChange: paintRefreshButtons, onStatus: quietStatus,

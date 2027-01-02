@@ -97,9 +97,31 @@ const { chromium } = require('playwright');
     await page.waitForSelector(`${W} .statusbar:has-text("Refreshed: nothing new")`);
   });
   await step('refresh button on the toolbar', async () => {
-    await page.click(`${W} .toolbar button[title="Refresh (F5)"]`);
+    await page.click(`${W} .toolbar button[aria-label="Refresh (F5)"]`);
     await page.waitForSelector(`${W} .statusbar:has-text("Refreshed: nothing new")`);
-    await page.waitForSelector(`${W} .toolbar button[title="Refresh (F5)"]:not([disabled])`);  // enabled again
+    await page.waitForSelector(`${W} .toolbar button[aria-label="Refresh (F5)"]:not([disabled])`);  // enabled again
+  });
+  await step('the Refresh button says when the project was last refreshed (WI-0120)', async () => {
+    const REFRESH = `${W} .toolbar button[aria-label="Refresh (F5)"]`;
+    const title = () => page.getAttribute(REFRESH, 'title');
+    if (!/^Refresh \(F5\)\. Last refreshed \d{1,2}:\d\d/.test(await title())) throw new Error(`it says "${await title()}"`);
+    const ago = async (days) => {
+      const at = new Date(); at.setDate(at.getDate() - days); at.setHours(12, 4, 0, 0);
+      await page.route('**/refresh', async (route) => {
+        const response = await route.fetch(), body = await response.json();
+        body.project.last_refreshed = at.toISOString();
+        await route.fulfill({ response, json: body });
+      });
+      const said = page.waitForResponse('**/refresh');
+      await page.click(REFRESH);
+      await said;
+      await page.waitForSelector(`${REFRESH}:not([disabled])`);
+      await page.unroute('**/refresh');
+      return title();
+    };
+    const today = await ago(0), before = await ago(1);
+    if (!/refreshed 12:04/.test(today)) throw new Error(`today: "${today}"`);
+    if (!/12:04/.test(before) || /refreshed 12:04/.test(before)) throw new Error(`yesterday, without its day: "${before}"`);
   });
   await step('the interval is set from the ▾ beside Refresh, the same in every Explorer', async () => {
     const IV = `${W} .toolbar .tbtn.interval`;
@@ -130,7 +152,7 @@ const { chromium } = require('playwright');
   await step('Refresh and its ▾ are one control, and the address bar follows the buttons', async () => {
     const measure = () => page.$eval(W, (win) => {
       const box = (el) => el.getBoundingClientRect();
-      const refreshBtn = win.querySelector('.toolbar button[title="Refresh (F5)"]');
+      const refreshBtn = win.querySelector('.toolbar button[aria-label="Refresh (F5)"]');
       const groupEl = refreshBtn.parentElement;
       const group = box(groupEl);
       const [refresh, interval] = [refreshBtn, groupEl.querySelector('.interval')].map(box);
