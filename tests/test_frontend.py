@@ -246,7 +246,7 @@ const { chromium } = require('playwright');
   await page.addInitScript(() => { try { localStorage.setItem('szv:welcome', '0'); } catch (e) { /* ignore */ } });
   await page.goto(process.argv[2]);
   await page.waitForSelector('.window.active .toolbar');
-  const buttons = await page.$$('.toolbar button[title="Refresh (F5)"]');
+  const buttons = await page.$$('.toolbar button[aria-label="Refresh (F5)"]');
   await page.evaluate(() => { location.hash = '#proj--WI-0001'; });
   await page.waitForSelector('.window.active .item-page h2');
   const controls = await page.$$('.item-page .pill.pick, .item-page .untag, .item-page .chip.add, .item-page dd.editable .edit');

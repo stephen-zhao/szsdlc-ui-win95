@@ -69,6 +69,10 @@ def plain(value):
     return jsonify(value)
 
 
+def _now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+
+
 class Project:
     """A project the viewer serves. Reloads itself when its files change."""
 
@@ -91,6 +95,8 @@ class Project:
             # Records kept elsewhere describe the folder the viewer was pointed at.
             opened_from = sz_backend.project_asset_root(resolved.start)
         self.update_warning = locations.bring_up_to_date(self.backend) if update else None
+        #: When a refresh last reached the sdlc backend. Opening the project counts, when that updated it.
+        self.last_refreshed = _now() if update and not self.update_warning else None
         #: The project sdlc root: the directory holding `.szsdlc/` and the records.
         self.sdlc_root = resolved.root
         #: The local directory the sdlc backend reads and writes; the sdlc root is
@@ -183,6 +189,7 @@ class Project:
         report = locations.refresh(self.backend)
         if not report.ok:
             raise ProjectError(f"Could not refresh from its sdlc backend: {report.problem}", fix=report.fix or None)
+        self.last_refreshed = _now()
         stamp = self._fingerprint()
         with self._lock:
             # Background refreshes run every minute; when nothing arrived and no

@@ -108,6 +108,7 @@ class Registry:
             "entity_count": info["entity_count"], "type_count": len(project.schema["types"]),
             "unparseable": len(info["unparseable"]), "load_error": info["load_error"],
             "remote": project.remote, "update_warning": info["update_warning"],
+            "last_refreshed": None if public else project.last_refreshed,  # a snapshot is never refreshed
             "location": (info["location"] if project.remote else project.sdlc_root.name) if public else info["location"],
         }
 

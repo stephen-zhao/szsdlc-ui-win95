@@ -162,7 +162,8 @@ If the field or the item is gone, the page shows the text, to copy or discard.
 backend's latest, through szsdlc's own `refresh`. It sends nothing
 and merges nothing, and every open window redraws in place. A project kept in a
 folder here is simply read again. If the copy has unsent changes, Refresh asks
-before replacing them, and szsdlc keeps what it replaces.
+before replacing them, and szsdlc keeps what it replaces. The button's tooltip
+says when the project was last refreshed: a refresh that failed does not count.
 
 The project on screen also **refreshes itself in the background**, every minute
 by default. The ▾ beside the Refresh button sets how often (Off, 30 seconds, 1

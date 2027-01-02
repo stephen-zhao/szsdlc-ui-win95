@@ -222,6 +222,30 @@ def test_refresh_from_an_unreachable_remote_replaces_nothing(remote):
     assert len(p.store_model) == 5
 
 
+def test_the_last_refresh_is_the_last_one_that_reached_the_backend(remote, monkeypatch):
+    """Opening counts; one refused over unsent changes, or that could not reach it, does not (WI-0120)."""
+    from szsdlc_ui_win95 import project as module
+    from szsdlc_ui_win95.errors import UnsentChanges
+
+    times = iter(["opened", "refreshed", "replaced"])
+    monkeypatch.setattr(module, "_now", lambda: next(times))
+    p = Project(remote.as_uri())
+    assert p.last_refreshed == "opened"
+    p.refresh_from_backend()  # nothing arrived, and it still reached the backend
+    assert p.last_refreshed == "refreshed"
+    (p.sdlc_root / "scratch.md").write_text("unsent", encoding="utf-8")
+    with pytest.raises(UnsentChanges):
+        p.refresh_from_backend()
+    assert p.last_refreshed == "refreshed"
+    p.refresh_from_backend(replace=True)
+    assert p.last_refreshed == "replaced"
+    shutil.rmtree(remote)
+    with pytest.raises(ProjectError):
+        p.refresh_from_backend()
+    assert p.last_refreshed == "replaced"
+    assert Project(remote.as_uri()).last_refreshed is None  # opened from the copy here, which could not be updated
+
+
 def test_refresh_over_http_asks_then_replaces(remote, tmp_path):
     import threading
     from test_server import call, token
