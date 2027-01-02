@@ -290,6 +290,32 @@ const { chromium } = require('playwright');
     await page.setViewportSize({ width: 1300, height: 860 });
     await page.waitForFunction(() => document.querySelector('.window.active').getBoundingClientRect().right <= 1300);
   });
+  await step('new windows never pile up, and stay on the screen (WI-0131)', async () => {
+    const fresh = await page.context().browser().newPage({ viewport: { width: 1366, height: 860 } });
+    await fresh.addInitScript(() => localStorage.setItem('szv:welcome', '0'));
+    await fresh.goto(new URL(page.url()).origin);
+    await fresh.waitForSelector(`${W} .menubar`);
+    const places = () => fresh.$$eval('.window', (ws) => ws.map((w) => { const r = w.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }));
+    const open = async () => { const n = (await places()).length; await fresh.click(`${W} .menubar button:has-text("File")`); await fresh.click('.menu button:has-text("New window")'); await fresh.waitForFunction((m) => document.querySelectorAll('.window').length > m, n); };
+    for (let i = 1; i < 7; i++) await open();
+    const seven = await places();
+    if (seven.length !== 7 || new Set(seven.map((r) => r.slice(0, 2).join())).size !== 7) throw new Error(`not seven places: ${seven.join(' | ')}`);
+    const off = seven.filter(([l, t, r, b]) => l < 0 || t < 0 || r > 1366 || b > 830);
+    if (off.length) throw new Error(`off the screen: ${off.join(' | ')}`);
+    await fresh.click(`${W} .tb-btn.close`);
+    await open();
+    if ((await places()).at(-1).join() !== seven[6].join()) throw new Error('the place of a closed window was not used again');
+    for (let i = 0; i < 12; i++) await open();  // more than there are places
+    const many = (await places()).map((r) => r.slice(0, 2).join()), most = Math.max(...many.map((p) => many.filter((q) => q === p).length));
+    if (most > Math.ceil(many.length / new Set(many).size)) throw new Error(`piled up: ${many.join(' | ')}`);
+    await fresh.setViewportSize({ width: 1280, height: 720 });
+    await fresh.reload();
+    await fresh.waitForSelector(`${W} .menubar`);
+    for (let i = (await places()).length; i < 4; i++) await open();
+    const small = await places();
+    if (new Set(small.map((r) => r.slice(0, 2).join())).size !== 4 || small.some(([l, t, r, b]) => l < 0 || t < 0 || r > 1280 || b > 690)) throw new Error(`four windows at 1280x720: ${small.join(' | ')}`);
+    await fresh.close();
+  });
   await step('the Start menu stays on a short screen, and scrolls', async () => {
     await page.setViewportSize({ width: 900, height: 220 });
     await page.click('#start');
