@@ -351,8 +351,9 @@ $f = "szsdlc-ui-win95-setup-X.Y.Z.exe"; (Get-FileHash $f).Hash -eq (Get-Content 
 - **One viewer, many projects.** A project button on the taskbar switches
   between them. Each project keeps its own windows, and File → Open project…
   adds one at runtime (`--no-open` turns that off).
-- **Explorer windows, as many as you like.** Each has a tree, Back, Forward
-  and Up, and an address bar that is a breadcrumb or, when clicked, a typed path
+- **Explorer windows, as many as you like.** Each is named for the place it
+  shows, on its taskbar button too. Each has a tree, Back, Forward and Up, and an
+  address bar that is a breadcrumb or, when clicked, a typed path
   (`szsdlc:\Epics\EPIC-0007`, or just `wi-29`). The tree nests items under the
   configured parent relation and gives each tag a folder; its pane is resizable.
 - **Items are pages.** Their tabs follow traits: Children for a parent,
