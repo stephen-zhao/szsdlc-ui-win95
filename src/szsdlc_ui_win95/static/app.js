@@ -2465,12 +2465,12 @@
     return root;
   }
   function itemHeader(row, d, t, host) {
-    const chain = [];
-    for (let p = row.parent, n = 0; p && n < 12; n++) { const pr = S.byKey.get(normId(p)); if (!pr || chain.includes(pr)) break; chain.unshift(pr); p = pr.parent; }
-    const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Parents' },
-      h('button', { class: 'link', type: 'button', onclick: (e) => go('type:' + t.prefix, e.currentTarget) }, t.plural),
-      chain.map((c) => [h('span', { class: 'muted' }, ' › '), entLink(c.id), h('span', { class: 'muted crumb-t' }, ' ' + plain(c.title))]),
-      h('span', { class: 'muted' }, ' › '), h('b', null, row.id));
+    // The address bar is the one trail. Here, only what this is and its parent,
+    // in the word the project has for it.
+    const up = d.parent && S.byKey.get(normId(d.parent));
+    const ident = h('div', { class: 'item-id' }, h('b', null, row.id),
+      d.parent ? h('span', { class: 'item-parent' }, h('span', { class: 'muted' }, humanize(S.schema.parent_relation)),
+        entLink(up ? up.id : d.parent, up ? `${up.id} ${plain(up.title)}` : null)) : null);
     const meta = h('div', { class: 'meta' },
       statusControl(d, t),
       d.progress ? miniProgress(d.progress) : null,
@@ -2478,7 +2478,7 @@
       tagChips(d, host));
     return h('header', { class: 'item-head' },
       icon(typeIcon(t), 32),
-      h('div', { class: 'grow', style: { minWidth: 0 } }, crumbs,
+      h('div', { class: 'grow', style: { minWidth: 0 } }, ident,
         h('h2', null, renderMarkdown(d.title, { root: 'sdlc', path: d.path }, { inline: true })),
         meta, workflowStrip(t, d.status)),
       h('div', { class: 'head-actions' },

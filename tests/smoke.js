@@ -46,6 +46,23 @@ const { chromium } = require('playwright');
     const crumbs = await page.$$eval(`${W} .crumb`, (cs) => cs.map((c) => c.textContent));
     if (crumbs.join('/') !== 'proj/Epics/EPIC-0001/WI-0002') throw new Error(`crumbs: ${crumbs.join('/')}`);
   });
+  await step('an item page names its parent once, in the project\'s word for it (WI-0096)', async () => {
+    const head = (p) => p.$$eval(`${W} .item-page .item-id > *`, (els) => els.map((e) => [...e.childNodes].map((n) => n.textContent).join(' ')).join(' | '));
+    const same = (got, want) => { if (got !== want) throw new Error(`the header says "${got}", not "${want}"`); };
+    same(await head(page), 'WI-0002 | Parent EPIC-0001 Ship the viewer');
+    const other = await page.context().browser().newPage();
+    await other.route(/\/api\//, async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, body: (await res.text()).replace(/("parent_relation":\s*)"parent"/, '$1"part_of"') });
+    });
+    await other.goto(`${new URL(page.url()).origin}/#proj--WI-0002`);
+    await other.waitForSelector(`${W} .item-page .item-parent`);
+    same(await head(other), 'WI-0002 | Part of EPIC-0001 Ship the viewer');
+    await other.close();
+    await page.click(`${W} .item-page .item-parent button`);
+    await page.waitForSelector(`${W} .item-page h2:has-text("Ship the viewer")`);
+    same(await head(page), 'EPIC-0001');
+  });
   await step('board and hide closed', async () => {
     await page.click(`${W} .crumb:has-text("proj")`);
     await page.locator(`${W} .tree .node:visible`, { hasText: 'Work items' }).first().click();

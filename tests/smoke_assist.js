@@ -175,7 +175,7 @@ const { chromium } = require('playwright');
     await page.click(button('Apply'));
     await page.waitForSelector(W, { state: 'detached' });
     await page.waitForSelector('.window.active .item-page h2:has-text("Refined with ✦")');
-    await page.waitForSelector('.window.active .item-page .crumbs:has-text("EPIC-0001")');
+    await page.waitForSelector('.window.active .item-page .item-parent:has-text("EPIC-0001")');
     await page.waitForSelector('.window.active .item-page h2:has-text("Done when")');
     const made = (await rows()).filter((r) => r.title === 'Refined with ✦');
     same('made', made.map((r) => [r.parent, r.tags]), [['EPIC-0001', ['ui', 'night']]]);

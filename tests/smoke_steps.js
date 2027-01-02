@@ -14,7 +14,7 @@ const { chromium } = require('playwright');
   const texts = (sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent.trim()));
   const menuOf = async (id) => {
     await page.goto(`${base}#phased--${id}`);
-    await page.waitForSelector(`${W} .item-page .crumbs b:has-text("${id}")`);
+    await page.waitForSelector(`${W} .item-page .item-id b:has-text("${id}")`);
     await page.click(`${W} .item-page .pill.pick`);
     const said = await texts('.menu [role="menuitem"]');
     await page.keyboard.press('Escape');
