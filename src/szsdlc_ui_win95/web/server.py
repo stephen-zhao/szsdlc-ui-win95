@@ -30,9 +30,13 @@ class Server:
         self.server_port = self.socket.getsockname()[1]
         self.token = token
         self.app = app
+        # Not uvicorn's own choice on Windows, the proactor loop: a connection
+        # reset before it is accepted makes that one stop accepting any, and others
+        # leave a traceback in the app's log. This loop cannot start programs
+        # there, so what needs that runs a loop of its own, as an agent's turn does.
         config = uvicorn.Config(app, log_level=logging.INFO if verbose else logging.WARNING,
                                 access_log=verbose, server_header=False, lifespan="off",
-                                timeout_graceful_shutdown=2)
+                                timeout_graceful_shutdown=2, loop="asyncio:SelectorEventLoop")
         self._server = uvicorn.Server(config)
         self._running = threading.Event()
         self._stopped = threading.Event()
