@@ -54,6 +54,25 @@ const { chromium } = require('playwright');
     await page.click(`${W} .check-tb`);
     await page.waitForSelector(`${W} .board .card`);
   });
+  await step('an Explorer window is named for the place it shows, everywhere alike (WI-0113)', async () => {
+    const names = () => page.evaluate(() => {
+      const el = document.querySelector('.window.active'), b = document.querySelector('#tasks > button.on');
+      return [el.querySelector('.titlebar .t').textContent, el.getAttribute('aria-label'), b.textContent, b.title];
+    });
+    const go = async (address, name) => {
+      await page.click(`${W} .crumb-fill`);
+      await page.fill(`${W} .crumb-edit`, address);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => document.querySelector('.window.active .titlebar .t').textContent === n, name, { timeout: 5000 })
+        .catch(() => {});
+      const found = await names();
+      if (!found.every((n) => n === name)) throw new Error(`at ${address}: ${JSON.stringify(found)}, not "${name}"`);
+    };
+    await go('proj/Epics/EPIC-0001/WI-0002', 'WI-0002');
+    await go('proj/Inbox', 'Inbox');
+    await go('proj', 'proj');
+    await go('proj/Work items', 'Work items');
+  });
   await step('roadmap', async () => {
     await page.locator(`${W} .tree .node:visible`, { hasText: 'Roadmap' }).first().click();
     await page.waitForSelector(`${W} .board .bcol header b:has-text("Now")`);

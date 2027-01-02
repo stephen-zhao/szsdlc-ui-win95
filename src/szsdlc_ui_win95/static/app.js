@@ -2075,7 +2075,7 @@
   function openExplorer(node = 'project') {
     const vw = innerWidth, vh = innerHeight - TASKBAR;
     const w = openWindow({
-      title: 'Exploring', icon: 'computer', width: Math.min(1180, vw - 104), height: Math.min(760, vh - 10), status: true,
+      title: nodeLabel(node), icon: 'computer', width: Math.min(1180, vw - 104), height: Math.min(760, vh - 10), status: true,
       menu: [
         { label: 'File', items: () => [
           { label: 'New window', icon: 'newwin', action: () => openExplorer(cur) },
@@ -2269,7 +2269,7 @@
 
     function drawPane() {
       const [k, v] = splitNode(cur);
-      w.setTitle(`Exploring - ${nodeLabel(cur)}`);
+      w.setTitle(nodeLabel(cur));
       drawCrumbs();
       bBack.disabled = !back.length; bFwd.disabled = !fwd.length; bUp.disabled = !canUp();
       search.hidden = k === 'item';
