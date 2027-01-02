@@ -36,8 +36,6 @@ from szsdlc import backend as sz_backend
 from szsdlc import errors as sz_errors
 from szsdlc import ops as sz_ops
 
-from . import locations
-
 if TYPE_CHECKING:  # pragma: no cover
     from .project import Project
 
@@ -317,7 +315,7 @@ class Edits:
         does not hold: made by the CLI, an agent or an earlier viewer run.
         """
         try:
-            unsent = bool(locations.has_unsent_changes(self.project.backend))
+            unsent = bool(self.project.backend.has_unsent_changes())
         except Exception:  # noqa: BLE001 - an unreadable state is shown as nothing unsent, never a failed request
             unsent = False
         edits = self.log() if unsent else []
