@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -56,6 +57,18 @@ def test_the_refresh_scheduler_with_a_fake_clock():
     script = Path(__file__).with_name("refresh.test.js")
     result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_an_article_follows_the_sound_and_a_count_its_number():
+    """Labels are the project's own words, so neither can be written out by hand (WI-0103)."""
+    helpers = "\n".join(re.search(rf"^  const {name} = .*;$", APP, re.M).group() for name in ("counted", "withArticle"))
+    script = helpers + """
+      console.log(JSON.stringify([['idea', 'epic', 'work item', 'user story', 'unit', 'umbrella'].map(withArticle),
+                                  [0, 1, 2].map((n) => counted(n, 'item'))]));"""
+    shown = subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True).stdout
+    assert json.loads(shown) == [["an idea", "an epic", "a work item", "a user story", "a unit", "an umbrella"],
+                                 ["0 items", "1 item", "2 items"]]
 
 
 def test_the_scheduler_names_no_entity_type():
