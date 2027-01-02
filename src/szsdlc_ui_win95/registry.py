@@ -33,11 +33,14 @@ class Skipped:
     location: str
     problem: str
     fix: str | None
+    #: A migration of it was cut short: once that is finished, it opens.
+    unfinished: bool = False
     #: Its entry in the projects file, kept so that saving does not forget it.
     entry: dict | None = None
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "location": self.location, "problem": self.problem, "fix": self.fix}
+        return {"name": self.name, "location": self.location, "problem": self.problem, "fix": self.fix,
+                "unfinished": self.unfinished}
 
 
 class Registry:
@@ -89,8 +92,15 @@ class Registry:
         shown = locations.display(key)
         with self._lock:
             known = self.skipped.get(key)
-            self.skipped[key] = Skipped(name or shown, shown, str(err), err.fix,
+            unfinished = (err.refusal or {}).get("class") == "migration_unfinished"
+            self.skipped[key] = Skipped(name or shown, shown, str(err), err.fix, unfinished,
                                         entry or (known.entry if known else None))
+
+    def skipped_asset_root(self, location) -> str | None:
+        """The asset root a person named for a project that did not open, so that opening it after all keeps it."""
+        skipped = self.skipped.get(_key(location))
+        entry = (skipped and skipped.entry) or {}
+        return entry.get("asset_root") or entry.get("code_root")
 
     def get(self, pid: str) -> Project | None:
         return self.projects.get(pid)

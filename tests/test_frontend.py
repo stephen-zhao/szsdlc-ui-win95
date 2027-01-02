@@ -12,11 +12,14 @@ import threading
 from pathlib import Path
 
 import pytest
+from szsdlc import migrate as sz_migrate
 
 from conftest import refuse_tag, szsdlc
+from szsdlc_ui_win95.project import ProjectError
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import STATIC, make_server
 from test_locations import remote  # noqa: F401  (a fixture: a bare repository holding the project)
+from test_migrate import WHERE_TO, cut_short, service_for, stuck, two_formats  # noqa: F401  (two are fixtures)
 
 APP = (STATIC / "app.js").read_text(encoding="utf-8")
 DEFAULT_TYPES = ("idea", "epic", "requirement", "spike", "work_item", "decision", "IDEA", "EPIC", "REQ", "SPK", "WI", "ADR")
@@ -326,3 +329,65 @@ def test_the_text_editor_knows_nothing_of_what_it_edits():
     editor = APP[start:end]
     for word in ("capture", "intake", "hub.", "S.schema", "S.pid"):
         assert word not in editor, word
+
+
+def _walk(script: str, registry: Registry, *args: str) -> None:
+    """Run one of the browser scripts against a server over `registry`."""
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    server = make_server(registry, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        result = subprocess.run(["node", str(Path(__file__).with_name(script)), f"http://localhost:{server.server_port}/", *args],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_migrating_a_project_in_a_real_browser(stuck, two_formats):  # noqa: F811
+    """A project that needs migrating, its questions, and one step back down (WI-0162)."""
+    registry = Registry()
+    registry.add(stuck)
+    _walk("smoke_migrate.js", registry, "wizard")
+
+
+def test_a_project_that_needs_migrating_while_it_is_open_in_a_real_browser(project):
+    registry = Registry()
+    registry.add(project)
+    _walk("smoke_migrate.js", registry, "while-open", str(project / ".szsdlc" / "config.yml"))
+
+
+def test_somebody_else_migrates_it_first_in_a_real_browser(stuck):  # noqa: F811
+    registry = Registry()
+    registry.add(stuck)
+    _walk("smoke_migrate.js", registry, "two-tabs", str(stuck / ".szsdlc" / "config.yml"))
+
+
+def test_a_migration_that_dies_half_way_in_a_real_browser(stuck, monkeypatch):  # noqa: F811
+    real, calls = sz_migrate.finish, []
+
+    def full_disk_once(root):
+        calls.append(root)
+        if len(calls) == 1:
+            raise OSError("No space left on device")
+        return real(root)
+
+    monkeypatch.setattr(sz_migrate, "finish", full_disk_once)
+    registry = Registry()
+    registry.add(stuck)
+    _walk("smoke_migrate.js", registry, "half-way")
+
+
+def test_finishing_a_migration_cut_short_in_a_real_browser(stuck, monkeypatch):  # noqa: F811
+    """One that did not open at all is finished from My Projects."""
+    service = service_for(stuck)
+    cut_short(monkeypatch, service, answers={WHERE_TO: "now"}, who="pat")
+    registry = Registry()
+    with pytest.raises(ProjectError) as refused:
+        registry.add(stuck)
+    registry.skip(stuck, refused.value)
+    _walk("smoke_migrate.js", registry, "unfinished")

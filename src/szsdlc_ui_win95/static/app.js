@@ -85,7 +85,7 @@
     projects: () => get('projects'),
     // Projects this launch could not open, each with its problem and fix.
     skipped: () => get('projects/skipped'),
-    open: (location, assetRoot) => post('projects', { location, asset_root: assetRoot || null }),
+    open: (location, assetRoot, finish = false) => post('projects', { location, asset_root: assetRoot || null, finish }),
     // Take the sdlc backend's latest. Nothing is sent. A 409
     // means unsent changes would be replaced; the caller asks, then sets replace.
     refresh: (pid, replace = false) => post(P(pid) + 'refresh', { replace }),
@@ -94,6 +94,9 @@
     edit: (pid, ref, op, body) => post(P(pid) + 'entities/' + encodeURIComponent(ref) + '/' + op, body),
     // szsdlc sync, once: everything unsent, as one record.
     send: (pid) => post(P(pid) + 'send', {}),
+    // szsdlc migrate: the plan or the questions before it; with `apply`, carried out;
+    // with `finish`, only what was cut short.
+    migrate: (pid, body) => post(P(pid) + 'migrate', body),
     // szsdlc capture: a thought into the intake type (named when there are several).
     capture: (pid, text, type) => post(P(pid) + 'capture', { text, type: type || null }),
     // szsdlc refine, then link to a parent by the project's parent relation.
@@ -143,8 +146,10 @@
   const typeOf = (row) => S.types.get(row.type);
   const rowsOfType = (prefix) => S.rows.filter((r) => r.type === prefix);
   const schemaFromConfig = () => S.schema.source !== 'inferred';
-  // Editing is always on, except in a snapshot and in a viewer started --read-only.
-  const canEdit = () => !SNAP && !META.readonly;
+  // Editing is always on, except in a snapshot, in a viewer started --read-only,
+  // and while szsdlc would refuse every change to this project (stuckStrip says why).
+  const canWrite = () => !SNAP && !META.readonly;
+  const canEdit = () => canWrite() && !S?.project.unwritable;
   const NOTHING_UNSENT = { unsent: false, edits: [], outside: false };
 
   // ------------------------------------------------------------------ icons
@@ -857,6 +862,11 @@
         `${ref} was changed elsewhere since this page was drawn, so nothing was changed.`],
       buttons: [{ label: 'Yes', default: true, action: () => reloadProject(pid, 'Reloaded') }, { label: 'No' }] });
     }
+    // The project changed under this page: read it again, so that it says so and stops offering edits.
+    if (STUCK[err.refusal?.class] && pid && pid === S?.pid) {
+      return messageBox({ kind: 'warn', title: err.title, text: [STUCK[err.refusal.class], sentence(err.message), 'Nothing was changed.'],
+        buttons: [{ label: 'OK', default: true, action: () => reloadProject(pid, 'Reloaded') }] });
+    }
     return messageBox({ kind: err.status === 422 ? 'warn' : 'error', title: err.title || 'Cannot change that',
       text: [String(err.message || err), err.fix ? `Fix: ${err.fix}` : null].filter(Boolean) });
   }
@@ -1374,6 +1384,251 @@
     w.redraw();
     return w;
   }
+  // ------------------------------------------------------------- migrating
+  // szsdlc refuses every write to a project that its config has outgrown, or
+  // that is in another format. Its explorer windows then say why, and the
+  // wizard asks szsdlc's `migrate` for the way out (WI-0162). Every question,
+  // answer, step and refusal shown here is szsdlc's; nothing is decided here.
+  const STUCK = {
+    needs_migrating: 'This project has to be migrated before it can be changed.',
+    migration_unfinished: 'A migration of this project was cut short.',
+    newer_project: 'This project needs a newer viewer.',
+  };
+  const THE_REST = 'Finish migrating does the rest of it, as it was decided then.';
+  const sentence = (text) => String(text).charAt(0).toUpperCase() + String(text).slice(1);
+  function stuckStrip() {
+    const why = SNAP ? null : S.project.unwritable;
+    if (!why) return null;
+    const [label, act] = { needs_migrating: ['Migrate…', () => openMigration()], migration_unfinished: ['Finish migrating', finishMigration] }[why.class] || [];
+    return h('section', { class: 'stuck', role: 'status', 'aria-label': 'Why this project cannot be changed' }, icon('warn'),
+      h('div', { class: 'grow' }, h('b', null, STUCK[why.class] || 'This project cannot be changed now.'), ` ${why.class === 'migration_unfinished' ? THE_REST : sentence(why.problem)}`,
+        !act && why.fix ? h('span', { class: 'fix' }, ` Fix: ${why.fix}`) : null,
+        act && !canWrite() ? ' This viewer was started with --read-only, so it cannot do that.' : null),
+      act && canWrite() ? h('button', { class: 'btn', type: 'button', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await act(); } finally { b.disabled = false; } } }, label) : null);
+  }
+  async function finishMigration() {
+    const pid = S.pid;
+    let out;
+    try { out = await hub.migrate(pid, { finish: true }); } catch (err) { return refusalBox(err, pid); }
+    await reloadProject(pid, out.result ? 'Migration finished' : 'The migration was finished already');
+    if (out.result && S.pid === pid) openMigration({ done: out.result });
+    return null;
+  }
+  // Another format is only offered where szsdlc knows more than one.
+  const canChangeFormat = () => canWrite() && S.project.formats?.length > 1 && (canEdit() || S.project.unwritable?.class === 'needs_migrating');
+  const formatName = (f) => `Format ${f.format} (${f.szsdlc ? `szsdlc ${f.szsdlc}` : 'the newest'})`;
+  const WHAT = { added: 'new', changed: 'changed', moved: 'moved', removed: 'removed' };
+  function fileList(changes) {
+    return changes.length ? h('details', null, h('summary', null, counted(changes.length, 'file')),
+      h('ul', { class: 'files' }, changes.map((c) => h('li', null, h('span', { class: 'kind' }, WHAT[c.kind] || c.kind), ' ', c.source ? `${c.source} → ${c.path}` : c.path)))) : null;
+  }
+  const stepList = (plan) => h('ol', { class: 'mig-steps' },
+    plan.steps.map((s) => h('li', null, h('b', null, s.title), s.notes.length ? h('ul', null, s.notes.map((n) => h('li', null, n))) : null, fileList(s.changes))),
+    plan.after.length ? h('li', null, h('b', null, 'Journals and views are brought up to date'), fileList(plan.after)) : null);
+
+  function openMigration({ pick = false, done = null } = {}) {
+    const open = findWin('migrate');
+    if (open && (open.finished || done)) open.close();
+    const pid = S.pid, { name, format, formats, backend } = S.project;
+    const w = openWindow({ key: 'migrate', title: `Migrate - ${name}`, icon: 'gear', width: 600, height: 480 });
+    if (w.reused) return w;
+    // One round is what szsdlc asked at once, and what was answered.
+    let rounds = [], to = null, plan = null, typedWho = store.get('who') || '';
+    const before = {};  // answers given to an earlier plan
+    const given = (upTo = rounds.length) => Object.assign({}, ...rounds.slice(0, upTo).map((r) => r.answers));
+    const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
+    const page = h('div', { class: 'mig-page' });
+    const wait = h('span', { class: 'mig-wait', role: 'status', hidden: true });
+    const back = h('button', { class: 'btn', type: 'button' }, '< Back');
+    const next = h('button', { class: 'btn default', type: 'button' }, 'Next >');
+    const cancel = h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel');
+    w.body.append(h('div', { class: 'mig' }, msg, page, h('div', { class: 'row end' }, wait, back, next, cancel)));
+    let ready = () => true, goBack = null, goOn = null;
+
+    const check = () => { back.disabled = !goBack; next.disabled = !ready(); };
+    function say(problem) {
+      msg.hidden = !problem;
+      if (problem) { msg.replaceChildren(icon('error'), h('span', null, sentence(problem))); }
+    }
+    function show(content, { onBack, onNext, label = 'Next >', isReady = () => true }) {
+      page.replaceChildren(...content.flat().filter(Boolean));
+      page.scrollTop = 0;
+      goBack = onBack; goOn = onNext; ready = isReady;
+      next.textContent = label;
+      check();
+      (page.querySelector('input:checked, input, select') || next).focus();
+    }
+    async function busy(text, work) {
+      const controls = [...w.body.querySelectorAll('button, input, select, textarea')];
+      say(null);
+      wait.textContent = text; wait.hidden = false;
+      controls.forEach((x) => { x.disabled = true; });
+      try { return await work(); } finally {
+        wait.hidden = true;
+        controls.forEach((x) => { x.disabled = false; });
+        check();
+      }
+    }
+    back.addEventListener('click', () => { say(null); goBack?.(); });
+    next.addEventListener('click', () => goOn?.());
+    page.addEventListener('input', () => check());
+    page.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !next.disabled) { e.preventDefault(); goOn?.(); } });
+
+    // Ask szsdlc for the plan with every answer so far. It gives the next questions, or all it would do.
+    async function ask() {
+      let result;
+      try { ({ result } = await busy('Working out what changes…', () => hub.migrate(pid, { to, answers: given() }))); } catch (err) {
+        const problem = String(err.message || err), why = err.refusal?.class;
+        if (why === 'migration_unfinished' || why === 'newer_project') {
+          await readAnew();
+          showStuck(why, problem);
+          return false;
+        }
+        // A refused answer comes with its question's id in front.
+        const at = rounds.findIndex((r) => r.questions.some((q) => problem.startsWith(`${q.id}:`)));
+        if (at < 0 && err.status === 400 && rounds.length) {
+          // A question is gone, since the project changed after it was answered. Start over, with what was answered chosen.
+          Object.assign(before, given());
+          rounds = [];
+          if (!await ask()) return false;
+          if (rounds.length || !nothingIn(plan)) say('The project changed after you answered, so this is worked out anew.');
+          return 'anew';
+        }
+        if (at >= 0) showRound(at);
+        else if (!goOn || !rounds.length) show([h('p', null, 'szsdlc could not work out the migration.')], { label: 'Try again', onBack: pick ? showFormats : null, onNext: ask });
+        say(at >= 0 ? problem.slice(problem.indexOf(': ') + 2) : problem);
+        return false;
+      }
+      if (result.questions.length) {
+        rounds.push({ questions: result.questions, answers: Object.fromEntries(result.questions.map((q) => [q.id, fits(q, before[q.id]) ? before[q.id] : q.recommended ?? ''])) });
+        showRound(rounds.length - 1);
+      } else {
+        plan = result;
+        if (nothingIn(plan)) await readAnew();
+        showReview();
+      }
+      return true;
+    }
+    const nothingIn = (p) => !p.steps.length && p.start === p.to;
+    const fits = (q, answer) => answer != null && (q.free || q.options.some((o) => o.value === answer));
+    // What szsdlc says now may differ from what the page was drawn from, the strip that opened this window too.
+    const readAnew = (message) => busy('Reading the project again…', () => reloadProject(pid, message)).catch(() => {});
+    // Cut short, here or by another process, or taken to a format this viewer does not know.
+    function showStuck(why, problem) {
+      const cut = why === 'migration_unfinished';
+      show([h('p', null, h('b', null, STUCK[why])), h('p', null, cut ? THE_REST : `${sentence(problem)} Update the viewer to go on.`)],
+      cut ? { label: 'Finish migrating', onNext: finish } : { label: 'Close', onNext: () => w.close() });
+    }
+    async function finish() {
+      let out;
+      try { out = await busy('Migrating…', () => hub.migrate(pid, { finish: true })); } catch (err) { say(String(err.message || err)); return; }
+      await settle(out, 'Migration finished');
+    }
+    async function settle(out, message) {
+      UNSENT.set(pid, out.changes);
+      await readAnew(message);
+      if (S.pid === pid) updateTray();
+      showDone(out.result);
+    }
+
+    function showFormats() {
+      const choices = formats.filter((f) => f.format !== format);
+      to ??= choices.at(-1).format;
+      show([h('p', null, `${name} is in format ${format}. Which format should it be in?`),
+        h('div', { class: 'mig-options', role: 'radiogroup', 'aria-label': 'Format' }, choices.map((f) => radio('format', formatName(f), null, to === f.format, () => { to = f.format; }))),
+        h('p', { class: 'muted' }, 'An older format is for going back to an older szsdlc. Everyone who works on the project then needs one.')],
+      { onNext: () => { rounds = []; ask(); } });
+    }
+    function radio(group, label, text, on, pickIt) {
+      return h('label', null, h('input', { type: 'radio', name: `${group}-${w.nth}`, checked: on, onchange: pickIt }),
+        h('span', null, label, text && label ? h('span', { class: 'muted' }, ` (${text})`) : text));
+    }
+    w.nth = uid();
+
+    // An option such as `-` says nothing by itself: its text does.
+    const wordy = (o) => /[\p{L}\p{N}]/u.test(o.value);
+    function field(q, answers) {
+      const set = (value) => { answers[q.id] = value; check(); };
+      const best = (o) => (o.value === q.recommended ? 'recommended' : null);
+      const words = (o) => [o.text, best(o)].filter(Boolean).join('; ');
+      if (q.free) {
+        const list = uid();
+        return h('div', null, h('input', { class: 'field', type: 'text', list: q.options.length ? list : null, 'aria-label': q.text, value: answers[q.id], oninput: (e) => set(e.target.value) }),
+          q.options.length ? h('datalist', { id: list }, q.options.map((o) => h('option', { value: o.value }, o.text))) : null);
+      }
+      if (q.options.length > 8) {
+        return h('select', { class: 'field', 'aria-label': q.text, onchange: (e) => set(e.target.value) },
+          answers[q.id] ? null : h('option', { value: '', selected: true, disabled: true }, 'Choose one'),
+          q.options.map((o) => h('option', { value: o.value, selected: answers[q.id] === o.value }, wordy(o) ? `${o.value}${words(o) ? ` (${words(o)})` : ''}` : words(o))));
+      }
+      return h('div', { class: 'mig-options', role: 'radiogroup', 'aria-label': q.text }, q.options.map((o) =>
+        radio(q.id, wordy(o) ? o.value : '', wordy(o) ? words(o) : sentence(words(o)), answers[q.id] === o.value, () => set(o.value))));
+    }
+    function showRound(at) {
+      rounds = rounds.slice(0, at + 1);  // later questions may depend on these answers
+      const { questions, answers } = rounds[at];
+      show(questions.map((q) => h('section', { class: 'mig-q' }, h('p', null, h('b', null, q.text)), field(q, answers))), {
+        onBack: at ? () => showRound(at - 1) : pick ? showFormats : null,
+        onNext: ask,
+        isReady: () => questions.every((q) => String(answers[q.id]).trim()),
+      });
+    }
+
+    function showReview() {
+      const asked = rounds.flatMap((r) => r.questions.map((q) => [q, r.answers[q.id]]));
+      const nothing = nothingIn(plan);
+      const who = h('input', { class: 'field', id: uid(), value: typedWho, autocomplete: 'off', oninput: (e) => { typedWho = e.target.value; } });
+      const wrong = plan.errors.length;
+      show([
+        nothing ? h('p', null, 'There is nothing to migrate: the project’s files fit its config.') : h('p', null, plan.start === plan.to ? `This brings ${name} in line with its config:` : `This brings ${name} from format ${plan.start} to format ${plan.to}:`),
+        nothing ? null : stepList(plan),
+        asked.length ? [h('p', null, h('b', null, 'Your answers')), h('dl', { class: 'mig-answers' }, asked.map(([q, a]) => { const o = q.options.find((x) => x.value === a); return [h('dt', null, q.text), h('dd', null, o && !wordy(o) ? sentence(o.text) : a)]; }))] : null,
+        wrong ? h('div', { class: 'mig-wrong', role: 'alert' }, h('p', null, h('b', null, `The project would then have ${counted(plan.errors.length, 'new error')}, so this cannot be applied.`), ' Go back to answer otherwise, or correct the project first.'),
+          h('ul', null, plan.errors.map((e) => h('li', null, e)))) : null,
+        asked.length && !wrong ? h('label', { class: 'row', for: who.id }, h('span', null, 'Your name:'), who) : null,
+        asked.length && !wrong ? h('p', { class: 'muted' }, 'The project’s history says who decided.') : null,
+        nothing || wrong || !backend.relocated ? null : h('p', null, `${UNSENT.get(pid)?.unsent ? 'Your unsent changes are sent first, as a change of their own. ' : ''}The result is sent at once, so everyone who works on the project gets it.`),
+      ], nothing ? { onBack: null, onNext: () => w.close(), label: 'Close' } : {
+        onBack: rounds.length ? () => showRound(rounds.length - 1) : pick ? showFormats : null,
+        onNext: apply, label: 'Migrate', isReady: () => !wrong && (!asked.length || !!typedWho.trim()),
+      });
+    }
+
+    async function apply() {
+      const who = typedWho.trim() || null;
+      let out;
+      try { out = await busy('Migrating…', () => hub.migrate(pid, { apply: true, to, answers: given(), who })); } catch (err) {
+        // Something may have arrived since the plan, and bring up a question or settle one. Or it
+        // stopped part way. So read the project again, and ask anew.
+        await readAnew();
+        if (await ask() === true && !nothingIn(plan)) say(String(err.message || err));
+        return;
+      }
+      if (who) store.set('who', who);
+      await settle(out, 'Migrated');
+    }
+
+    function showDone(result) {
+      w.finished = true;
+      if (!result) return show([h('p', null, 'The migration was finished already.')], { onBack: null, onNext: () => w.close(), label: 'Close' });
+      const copy = h('button', { class: 'btn', type: 'button', onclick: (e) => copyText(result.message, e.currentTarget) }, 'Copy');
+      show([
+        h('p', null, h('b', null, result.resumed ? 'The migration is finished.' : result.applied ? `${name} is migrated.` : 'There was nothing to migrate.')),
+        result.writable_by ? h('p', null, `It is now in format ${result.to}, for szsdlc ${result.writable_by}. This viewer can only read it now: change it with that szsdlc, or a viewer that has it.`) : null,
+        result.problem ? h('p', null, icon('warn'), ` It is not sent yet: ${result.problem} It is kept here. File → Send changes sends it.`) : null,
+        result.steps.length ? stepList(result) : null,
+        result.message ? h('section', null, h('p', null, 'This project’s files are yours to commit. Put this in the message, since not every item has a journal:'),
+          h('pre', { class: 'mig-message' }, result.message), copy) : null,
+      ], { onBack: null, onNext: () => w.close(), label: 'Close' });
+      back.hidden = cancel.hidden = true;
+      next.focus();
+      return null;
+    }
+
+    if (done) showDone(done); else if (pick) showFormats(); else { check(); ask(); }
+    return w;
+  }
+
   addEventListener('beforeunload', (e) => {
     if ([...UNSENT.values()].some((c) => c.unsent) || draftsIn().length) { e.preventDefault(); e.returnValue = ''; }
   });
@@ -2085,8 +2340,9 @@
       menu: [
         { label: 'File', items: () => [
           { label: 'New window', icon: 'newwin', action: () => openExplorer(cur) },
-          ...(canEdit() ? ['-', { label: unsentHere() ? 'Send changes' : 'Send changes (none unsent)', icon: 'unsent', action: sendChanges },
-            { label: 'Findings…', icon: 'warn', action: openFindings }] : []),
+          ...(canWrite() ? ['-', { label: unsentHere() ? 'Send changes' : 'Send changes (none unsent)', icon: 'unsent', action: sendChanges },
+            { label: 'Findings…', icon: 'warn', action: openFindings },
+            canChangeFormat() ? { label: 'Change format…', icon: 'gear', action: () => openMigration({ pick: true }) } : null].filter(Boolean) : []),
           '-', { head: 'Switch project' }, ...projectMenuItems(),
           '-', { label: 'Close', action: () => w.close() }] },
         { label: 'View', items: () => [
@@ -2125,11 +2381,12 @@
     const hideBox = h('input', { type: 'checkbox', id: hideId, checked: w.hideClosed || null, onchange: () => setHideClosed(hideBox.checked) });
     const tree = h('div', { class: 'tree', role: 'tree', 'aria-label': 'Folders' });
     const splitter = h('div', { class: 'splitter', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Resize folders pane', tabindex: '0' });
+    const strip = h('div', { class: 'stuck-at' });
     const pane = h('div', { class: 'pane' });
     const split = h('div', { class: 'split' }, tree, splitter, pane);
     const foldersBtn = h('button', { class: 'tbtn only-phone', type: 'button', onclick: () => split.classList.toggle('show-tree') }, 'Folders');
     w.body.append(h('div', { class: 'toolbar' }, bBack, bFwd, bUp, h('span', { class: 'btn-group', role: 'group', 'aria-label': 'Refresh' }, bRefresh, bInterval), h('span', { class: 'tsep' }), crumbs, search,
-      h('label', { class: 'tbtn check-tb', for: hideId, title: 'Hide closed items (any terminal status: done, dropped, …) everywhere in this window' }, hideBox, 'Hide closed'), foldersBtn), split);
+      h('label', { class: 'tbtn check-tb', for: hideId, title: 'Hide closed items (any terminal status: done, dropped, …) everywhere in this window' }, hideBox, 'Hide closed'), foldersBtn), strip, split);
 
     // The folders pane is resizable; its width is remembered per browser.
     const savedW = +store.get('treeWidth');
@@ -2363,7 +2620,8 @@
     w.isExpanded = (path) => expanded.has(path);
     w.toggleNode = (path) => toggle(path);
     // After a refresh: the project's data was reloaded, so draw again in place.
-    w.redraw = () => { drawTree(); drawPane(); };  // keeps each item's chosen tab
+    w.redraw = () => { strip.replaceChildren(...[stuckStrip()].filter(Boolean)); drawTree(); drawPane(); };  // keeps each item's chosen tab
+    strip.replaceChildren(...[stuckStrip()].filter(Boolean));
     navigate(node, { push: false });
     return w;
   }
@@ -3128,7 +3386,7 @@
   function openAbout() {
     const p = S.project;
     messageBox({ title: 'About szsdlc Viewer', kind: 'info', text: [
-      h('p', null, h('b', null, 'szsdlc-ui-win95'), ` ${META.version || ''}`, h('span', { class: 'muted' }, canEdit() ? ' — editing through szsdlc' : ' — read-only')),
+      h('p', null, h('b', null, 'szsdlc-ui-win95'), ` ${META.version || ''}`, h('span', { class: 'muted' }, canWrite() ? ' — editing through szsdlc' : ' — read-only')),
       h('dl', { class: 'kv', style: { margin: '8px 0' } },
         h('dt', null, 'Project:'), h('dd', null, `${p.name} (${S.pid}), one of ${PROJECTS.length} open`),
         h('dt', null, 'SDLC root:'), h('dd', null, p.sdlc_root),
@@ -3137,9 +3395,10 @@
         h('dd', null, assetRootsOf(p).length ? assetRootsOf(p).map((a) => h('div', null, a.path, a.exists ? null : h('span', { class: 'muted' }, ' (missing)'))) : '(none)'),
         h('dt', null, 'Backend:'), h('dd', null, `${p.backend.kind} (${p.backend.source})`),
         h('dt', null, 'Schema:'), h('dd', null, schemaFromConfig() ? `read by szsdlc ${S.schema.szsdlc_version || ''}` : 'inferred from the project’s files'),
+        p.format ? [h('dt', null, 'Format:'), h('dd', null, String(p.format))] : null,
         h('dt', null, 'Items:'), h('dd', null, `${S.rows.length} across ${S.schema.types.length} types`),
         SNAP ? [h('dt', null, 'Snapshot:'), h('dd', null, SNAP.generated_at)] : null),
-      h('p', { class: 'muted' }, canEdit() ? 'Every edit is one of szsdlc’s own operations, so every gate and validation still applies. Edits stay on this computer until File → Send changes.'
+      h('p', { class: 'muted' }, canWrite() ? 'Every edit is one of szsdlc’s own operations, so every gate and validation still applies. Edits stay on this computer until File → Send changes.'
         : SNAP ? 'A snapshot is read-only.' : 'This viewer was started with --read-only.'),
     ] });
   }
@@ -3213,7 +3472,7 @@
       buttons: [open.length ? { label: open.length === 1 ? 'Show draft' : 'Show first draft', default: true, action: () => showDraft(open[0]) } : null,
         unsent.length ? { label: 'Send changes', default: !open.length, action: sendChanges } : null, { label: 'Not now' }].filter(Boolean) });
     }
-    messageBox({ title: 'Shut Down', kind: 'info', text: [canEdit() ? 'Nothing unsent: every change has been sent.' : 'Nothing to save: this viewer is read-only.',
+    messageBox({ title: 'Shut Down', kind: 'info', text: [canWrite() ? 'Nothing unsent: every change has been sent.' : 'Nothing to save: this viewer is read-only.',
       SNAP ? 'You can close this tab.' : 'You can close this tab. Stop the local server with Ctrl+C.'] });
   }
   function clock() {
@@ -3247,7 +3506,7 @@
     }
   }
   function buildTray() {
-    if (!canEdit()) return;
+    if (!canWrite()) return;
     const unsent = document.getElementById('tray-unsent');
     unsent.addEventListener('click', (e) => { e.stopPropagation(); if (openMenuEl?.anchor === unsent) closeMenus(); else popMenu(unsent, unsentMenu(), { above: true }); });
     document.getElementById('tray-findings').addEventListener('click', (e) => { e.stopPropagation(); openFindings(); });
@@ -3295,7 +3554,7 @@
   async function loadProject(pid) {
     if (CTX.has(pid)) return CTX.get(pid);
     const api = apiFor(pid);
-    const editing = canEdit();
+    const editing = canWrite();
     const [project, schema, rows, roadmaps, docs, changes, findings] = await Promise.all([api.project(), api.schema(), api.entities(), api.roadmaps(), api.docs(),
       editing ? api.changes().catch(() => NOTHING_UNSENT) : NOTHING_UNSENT, editing ? api.findings().catch(() => null) : null]);
     const ctx = { pid, api, project, schema, rows, roadmaps, docs, byKey: new Map(), byPath: new Map(), types: new Map(),
@@ -3534,7 +3793,18 @@
       h('h3', null, notOpened()),
       SKIPPED.map((p) => h('div', { class: 'skipped-item' },
         h('b', null, p.name), p.location !== p.name ? h('div', { class: 'muted' }, p.location) : null,
-        h('div', { class: 'bad' }, p.problem), p.fix ? h('div', null, `Fix: ${p.fix}`) : null)));
+        h('div', { class: 'bad' }, p.problem), p.unfinished && canWrite() ? finishButton(p) : p.fix ? h('div', null, `Fix: ${p.fix}`) : null)));
+  }
+  // One whose migration was cut short opens once that is finished.
+  function finishButton(p) {
+    return h('button', { class: 'btn', type: 'button', onclick: async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      let opened;
+      try { opened = await hub.open(p.location, null, true); } catch (err) { b.disabled = false; refusalBox(err); return; }
+      [PROJECTS, SKIPPED] = await Promise.all([hub.projects(), hub.skipped()]);
+      await switchProject(opened.id);
+    } }, 'Finish migrating and open');
   }
   function openProjectDialog() {
     const w = openWindow({ title: 'Open Project', dialog: true, width: 440 });
@@ -3542,20 +3812,22 @@
     const code = h('input', { class: 'field grow', id: 'szv-open-code', type: 'text', placeholder: 'optional: the repo it describes', autocomplete: 'off' });
     const err = h('p', { class: 'bad', hidden: true });
     const busy = h('p', { class: 'muted', hidden: true }, 'Opening… a project in a repository is cloned the first time, which can take a moment.');
+    const finish = h('button', { class: 'btn', type: 'button', hidden: true, onclick: () => go(true) }, 'Finish migrating and open');
     let working = false;
-    async function go() {
+    async function go(finishing = false) {
       if (working) return;
       working = true;
-      err.hidden = true; busy.hidden = false;
+      err.hidden = finish.hidden = true; busy.hidden = false;
       w.body.querySelectorAll('button, input').forEach((x) => { x.disabled = true; });
       try {
-        const p = await hub.open(store.value.trim(), code.value.trim());
+        const p = await hub.open(store.value.trim(), code.value.trim(), finishing);
         [PROJECTS, SKIPPED] = await Promise.all([hub.projects(), hub.skipped()]);
         w.close();
         await switchProject(p.id);
       } catch (e) {
         err.textContent = e.message + (e.fix ? ` ${e.fix}` : '');
         err.hidden = false;
+        finish.hidden = e.refusal?.class !== 'migration_unfinished' || !canWrite();
       } finally {
         working = false; busy.hidden = true;
         w.body.querySelectorAll('button, input').forEach((x) => { x.disabled = false; });
@@ -3567,7 +3839,7 @@
         h('label', { class: 'row', for: 'szv-open-store' }, h('span', { style: { width: '74px' } }, 'Location:'), store),
         h('label', { class: 'row', for: 'szv-open-code' }, h('span', { style: { width: '74px' } }, 'Asset root:'), code),
         busy, err)),
-      h('div', { class: 'row end' }, h('button', { class: 'btn default', type: 'button', onclick: go }, 'Open'), h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel')));
+      h('div', { class: 'row end' }, finish, h('button', { class: 'btn default', type: 'button', onclick: () => go() }, 'Open'), h('button', { class: 'btn', type: 'button', onclick: () => w.close() }, 'Cancel')));
     store.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     store.focus();
   }

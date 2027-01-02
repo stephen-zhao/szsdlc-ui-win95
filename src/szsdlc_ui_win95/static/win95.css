@@ -535,3 +535,27 @@ dd.editable .field { min-width: 0; max-width: 220px; }
 .left-list .fix { color: var(--ink-dim); }
 .left-list .btn { flex: none; }
 .draft-list { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+/* Why a project cannot be changed, and the wizard that migrates it (WI-0162) */
+.stuck { display: flex; gap: 8px; align-items: center; margin: 4px 0; padding: 6px 8px; border-block: 1px solid var(--lo); overflow-wrap: anywhere; }
+.stuck .grow { min-width: 0; }
+.stuck .btn { flex: none; }
+.mig { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 4px; }
+.mig-page { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; background: var(--win); box-shadow: var(--sunken); overflow-wrap: anywhere; user-select: text; }
+.mig-page p { margin: 0 0 8px; }
+.mig-page .field { max-width: 100%; }
+.mig-page .row { margin-bottom: 4px; }
+.mig-q + .mig-q { border-top: 1px solid var(--lo); margin-top: 10px; padding-top: 10px; }
+.mig-q input[type=text] { width: 100%; }
+.mig-options { display: grid; gap: 4px; margin-bottom: 8px; }
+.mig-options label { display: flex; gap: 6px; align-items: baseline; }
+.mig-steps { margin: 0 0 10px; padding-left: 22px; display: grid; gap: 6px; }
+.mig-steps ul, .mig-wrong ul { margin: 2px 0; padding-left: 16px; }
+.mig-steps summary { cursor: pointer; }
+.mig-steps .files { list-style: none; padding-left: 12px; }
+.mig-steps .files .kind { display: inline-block; min-width: 56px; }
+.mig-answers { margin: 0 0 10px; }
+.mig-answers dd { margin: 0 0 6px 16px; }
+.mig-wrong { color: var(--bad); }
+.mig-message { margin: 0 0 6px; padding: 6px 8px; background: var(--code); white-space: pre-wrap; font-family: var(--font-mono); }
+.mig-wait { margin-right: auto; }
