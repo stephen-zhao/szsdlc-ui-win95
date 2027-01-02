@@ -31,6 +31,9 @@
   const WHERE_TIP = { sdlc: 'In the project sdlc root', assets: 'In a project asset root', 'assets?': 'In a project asset root' };
   const normId = (ref) => { const m = /^\s*([A-Za-z][A-Za-z0-9]*)-0*(\d+)\s*$/.exec(String(ref || '')); return m ? `${m[1].toUpperCase()}-${+m[2]}` : null; };
   const humanize = (s) => { const t = String(s).replace(/[_-]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const counted = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  // "a" or "an", by how the word sounds as far as its spelling tells: "an idea", "a user story".
+  const withArticle = (noun) => `${/^(?!uni|us|eu|one)[aeiou]/i.test(noun) ? 'an' : 'a'} ${noun}`;
   const basename = (p) => String(p).split('/').pop();
   const dirname = (p) => { const i = String(p).lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); };
   function joinPath(base, rel) {
@@ -1363,7 +1366,7 @@
             { key: 'ref', label: 'Where', render: (r) => (S.byKey.has(normId(r.ref)) ? entLink(r.ref) : r.ref), width: '110px' },
             { key: 'message', label: 'Finding', wrap: true }, { key: 'fix', label: 'Fix', wrap: true, get: (r) => r.fix || '' }],
           onOpen: (r) => { if (S.byKey.has(normId(r.ref))) openItem(r.ref); } }));
-        w.setStatus([`${f.errors} error(s), ${f.warnings} warning(s)`, f.total > f.rows.length ? `showing ${f.rows.length} of ${f.total}` : `${f.total} finding(s)`]);
+        w.setStatus([`${counted(f.errors, 'error')}, ${counted(f.warnings, 'warning')}`, f.total > f.rows.length ? `showing ${f.rows.length} of ${f.total}` : counted(f.total, 'finding')]);
       });
     };
     w.redraw();
@@ -2293,12 +2296,16 @@
       const q = search.value.trim().toLowerCase();
       const match = (r) => !q || `${r.id} ${r.title} ${r.status} ${statusLabel(r)} ${(r.tags || []).join(' ')}`.toLowerCase().includes(q);
       const visible = (rows) => rows.filter(match).filter((r) => !(w.hideClosed && isClosed(r)));
-      const hiddenNote = (all, shown) => (w.hideClosed && all > shown ? ` (${all - shown} closed hidden)` : '');
-      const coll = (rows, opts) => collectionView(visible(rows), { host: w, ...opts });
+      const hiddenBy = (all) => (w.hideClosed ? all.filter(match).filter(isClosed).length : 0);
+      const hiddenNote = (all) => { const n = hiddenBy(all); return n ? ` (${n} closed hidden)` : ''; };
+      // In place of a list that only the search emptied; undefined leaves the list's own words.
+      const noMatch = (all, what) => (q && all.length ? h('div', { class: 'no-match' }, h('p', null, `No ${what} match '${search.value.trim()}'.`),
+        h('button', { class: 'btn', type: 'button', onclick: () => { search.value = ''; drawPane(); search.focus(); } }, 'Clear')) : undefined);
+      const coll = (all, opts) => collectionView(visible(all), { host: w, noMatch: noMatch(all, hiddenBy(all) ? 'open items' : 'items'), ...opts });
       if (k === 'project') {
         const flags = (t) => Object.entries(t.flags).filter(([, x]) => x).map(([f]) => humanize(f)).join(', ');
         return {
-          el: listView({ rows: S.schema.types.filter((t) => !q || `${t.plural} ${t.prefix}`.toLowerCase().includes(q)), sortKey: 'project', onOpen: (t) => navigate('type:' + t.prefix), ctx: (t) => ({ 'data-node': 'type:' + t.prefix }),
+          el: listView({ rows: S.schema.types.filter((t) => !q || `${t.plural} ${t.prefix}`.toLowerCase().includes(q)), sortKey: 'project', empty: noMatch(S.schema.types, 'types'), onOpen: (t) => navigate('type:' + t.prefix), ctx: (t) => ({ 'data-node': 'type:' + t.prefix }),
             columns: [
               { key: 'plural', label: 'Name', render: (t) => cell(typeIcon(t), t.plural) },
               { key: 'prefix', label: 'Prefix' }, { key: 'count', label: 'Items' },
@@ -2306,30 +2313,30 @@
               { key: 'traits', label: 'Traits', get: flags },
               { key: 'statuses', label: 'Statuses in use', get: (t) => t.workflow.steps.map((s) => s.name).join(', ') },
             ] }),
-          status: `${S.schema.types.length} type(s), ${S.rows.length} item(s)`,
+          status: `${counted(S.schema.types.length, 'type')}, ${counted(S.rows.length, 'item')}`,
         };
       }
       if (k === 'type') {
         const t = S.types.get(v), all = rowsOfType(v), rows = visible(all);
-        return { el: coll(all, { key: 'type:' + v, columns: typeColumns(t), defaultView: t.flags.actionable ? 'board' : 'details', action: captureAction('type:' + v) }), status: `${rows.length} object(s)${hiddenNote(all.length, rows.length)}` };
+        return { el: coll(all, { key: 'type:' + v, columns: typeColumns(t), defaultView: t.flags.actionable ? 'board' : 'details', action: captureAction('type:' + v) }), status: counted(rows.length, 'item') + hiddenNote(all) };
       }
       if (k === 'tags') {
         const rows = [...S.tags.entries()].map(([tag, rs]) => ({ tag, count: rs.length, types: [...new Set(rs.map((r) => typeOf(r).plural))].join(', ') })).filter((r) => !q || r.tag.includes(q));
-        return { el: listView({ rows, sortKey: 'tags', onOpen: (r) => navigate('tag:' + r.tag), ctx: (r) => ({ 'data-node': 'tag:' + r.tag }),
-          columns: [{ key: 'tag', label: 'Tag', render: (r) => cell(['folder'], r.tag) }, { key: 'count', label: 'Items' }, { key: 'types', label: 'Types' }] }), status: `${rows.length} tag(s)` };
+        return { el: listView({ rows, sortKey: 'tags', empty: noMatch([...S.tags], 'tags'), onOpen: (r) => navigate('tag:' + r.tag), ctx: (r) => ({ 'data-node': 'tag:' + r.tag }),
+          columns: [{ key: 'tag', label: 'Tag', render: (r) => cell(['folder'], r.tag) }, { key: 'count', label: 'Items' }, { key: 'types', label: 'Types' }] }), status: counted(rows.length, 'tag') };
       }
       if (k === 'tag') {
         const all = S.tags.get(v) || [], rows = visible(all);
-        return { el: coll(all, { key: 'tag' }), status: `${rows.length} item(s) tagged ${v}${hiddenNote(all.length, rows.length)}` };
+        return { el: coll(all, { key: 'tag' }), status: `${counted(rows.length, 'item')} tagged ${v}${hiddenNote(all)}` };
       }
       if (k === 'inbox') {
         const types = S.schema.types.filter((t) => t.flags.intake);
         const all = S.rows.filter((r) => types.some((t) => t.prefix === r.type)), rows = visible(all);
-        return { el: coll(all, { key: 'inbox', columns: types.length === 1 ? typeColumns(types[0]) : null, action: captureAction('inbox') }), status: `${rows.length} captured thought(s)${hiddenNote(all.length, rows.length)}` };
+        return { el: coll(all, { key: 'inbox', columns: types.length === 1 ? typeColumns(types[0]) : null, action: captureAction('inbox') }), status: counted(rows.length, 'captured thought') + hiddenNote(all) };
       }
       if (k === 'owner') {
         const all = S.rows.filter((r) => stepIn(typeOf(r), stateOf(r)?.step)?.holder === 'owner'), rows = visible(all);
-        return { el: coll(all, { key: 'owner' }), status: `${rows.length} item(s) waiting for the owner${hiddenNote(all.length, rows.length)}` };
+        return { el: coll(all, { key: 'owner' }), status: `${counted(rows.length, 'item')} waiting for the owner${hiddenNote(all)}` };
       }
       if (k === 'roadmap') {
         // The roadmap is the schedulable items, viewed by default as a board grouped by horizon.
@@ -2341,9 +2348,9 @@
       }
       if (k === 'docs') {
         const rows = S.docs.filter((d) => !q || `${d.title} ${d.path}`.toLowerCase().includes(q));
-        return { el: listView({ rows, sortKey: 'docs', onOpen: (d) => openDoc(d.root, d.path), ctx: (d) => ({ 'data-doc-root': d.root, 'data-doc-path': d.path }),
+        return { el: listView({ rows, sortKey: 'docs', empty: noMatch(S.docs, 'documents'), onOpen: (d) => openDoc(d.root, d.path), ctx: (d) => ({ 'data-doc-root': d.root, 'data-doc-path': d.path }),
           columns: [{ key: 'title', label: 'Name', render: (d) => cell(d.generated ? 'views' : 'doc', d.title) }, { key: 'path', label: 'File' }, { key: 'generated', label: 'Kind', get: (d) => d.generated ? 'Generated view' : 'Document' }] }),
-          status: `${rows.length} document(s); generated views are rendered by szsdlc, never edited by hand` };
+          status: `${counted(rows.length, 'document')}; generated views are rendered by szsdlc, never edited by hand` };
       }
       return { el: h('div'), status: '' };
     }
@@ -2512,7 +2519,7 @@
     const derived = decl.length ? h('fieldset', null, h('legend', null, 'Derived'),
       h('dl', { class: 'kv' }, decl.map((dd) => [h('dt', { title: dd.description || `${dd.kind} over ${dd.relation}` }, humanize(dd.name)), h('dd', null, derivedVal(dd, (d.derived || {})[dd.name]))])),
       h('p', { class: 'muted', style: { margin: '6px 0 0' } }, 'Computed from the relation graph by szsdlc; never stored.')) : null;
-    const traits = h('details', { class: 'traits' }, h('summary', null, `What a ${t.label.toLowerCase()} can do`),
+    const traits = h('details', { class: 'traits' }, h('summary', null, `What ${withArticle(t.label.toLowerCase())} can do`),
       h('div', { class: 'trait-list' }, Object.keys(FLAG_LABELS).map((k) => check(t.flags[k], FLAG_LABELS[k], t.flag_source?.[k]))));
     const aside = h('aside', { class: 'facts' }, details, assignmentBox(d, t), reviewBox(d, t), derived, fields, links, traits);
     const savedW = +store.get('factsWidth');
@@ -2593,7 +2600,7 @@
       const summary = h('div', { class: 'cl-summary' },
         h('div', { class: 'row' }, h('b', { class: 'big' }, `${done} of ${tasks.length} done`), h('span', { class: 'muted' }, `${pct}%`), h('span', { class: 'grow' }),
           next ? h('button', { class: 'btn', type: 'button', onclick: () => nextEl?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, 'Go to next step') : h('span', { class: 'pill' }, 'All done'),
-          h('label', { class: 'row', for: hideId }, hide, 'Hide done'),
+          h('label', { class: 'row', for: hideId }, hide, 'Hide closed'),
           h('button', { class: 'btn', type: 'button', onclick: () => openDoc('sdlc', path) }, icon('doc'), ' As document')),
         h('div', { class: 'progress big', role: 'progressbar', 'aria-valuenow': String(pct), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('b', { style: { width: pct + '%' } })),
         h('p', { class: 'muted', style: { margin: 0 } }, `Parsed from ${basename(path)}. Progress is counted from its checkboxes, never typed in.`));
@@ -2910,7 +2917,7 @@
     return { step: [...new Set(all.map((s) => s.name))], phase: ['queued', 'active', 'finished'].filter((p) => all.some((s) => s.phases.some((x) => x.phase === p))) };
   }
 
-  function collectionView(rows, { key, host, columns = null, defaultView = 'details', defaultGroup = 'status', action = null }) {
+  function collectionView(rows, { key, host, columns = null, defaultView = 'details', defaultGroup = 'status', action = null, noMatch = null }) {
     const root = h('div', { class: 'collection' });
     let view = store.get('view:' + key) || defaultView;
     let group = store.get('group:' + key) || defaultGroup;
@@ -2942,12 +2949,13 @@
           h('input', { type: 'checkbox', id: chkId, checked: linked || null, onchange: (e) => { linked = e.target.checked; store.set('linked:' + key, linked ? '1' : '0'); draw(); } }), 'Include linked items') : null,
         offered ? [...narrowBy('step', 'Step'), ...narrowBy('phase', 'Phase')] : null,
         h('span', { class: 'grow' }),
-        h('span', { class: 'muted' }, only.step || only.phase ? `${narrowed().length} of ${rows.length} item(s)` : `${rows.length} item(s)`)].flat(2).filter((x) => x != null));
+        h('span', { class: 'muted' }, only.step || only.phase ? `${narrowed().length} of ${counted(rows.length, 'item')}` : counted(rows.length, 'item'))].flat(2).filter((x) => x != null));
     }
     function draw() {
       drawBar();
       const shown = narrowed();
-      if (view === 'board') body.replaceChildren(boardView(shown, { group, key, open, hideClosed: host?.hideClosed, step: only.step }));
+      if (noMatch && !rows.length) body.replaceChildren(noMatch);
+      else if (view === 'board') body.replaceChildren(boardView(shown, { group, key, open, hideClosed: host?.hideClosed, step: only.step }));
       else if (view === 'graph') body.replaceChildren(setGraph(shown, { linked, open, hideClosed: host?.hideClosed }));
       else body.replaceChildren(listView({ columns: columns || mixedColumns(), rows: shown, onOpen: open, sortKey: key, empty: shown.length < rows.length ? 'Nothing here at this step and phase.' : host?.hideClosed ? 'Nothing here that is still open.' : 'This folder is empty.' }));
     }
@@ -3096,7 +3104,7 @@
     const box = h('div', { class: 'graph' });
     box.append(graphSvg({ col: level, edges }, null, (k) => open(S.byKey.get(k)), { order, outside }));
     return h('div', { class: 'panel-fill' },
-      h('p', { class: 'muted', style: { margin: 0 } }, `${inSet.size} item(s)${outside.size ? `, plus ${outside.size} linked item(s) outside this folder (dashed)` : ''}. Arrows run from where a relation is written to what it names; click a node to open it.`),
+      h('p', { class: 'muted', style: { margin: 0 } }, `${counted(inSet.size, 'item')}${outside.size ? `, plus ${counted(outside.size, 'linked item')} outside this folder (dashed)` : ''}. Arrows run from where a relation is written to what it names; click a node to open it.`),
       box);
   }
 
@@ -3230,7 +3238,7 @@
     const found = document.getElementById('tray-findings');
     found.hidden = !f || !(f.errors || f.warnings);
     if (f) {
-      found.title = `szsdlc validate: ${f.errors} error(s), ${f.warnings} warning(s). Click for the findings.`;
+      found.title = `szsdlc validate: ${counted(f.errors, 'error')}, ${counted(f.warnings, 'warning')}. Click for the findings.`;
       found.setAttribute('aria-label', found.title);
       found.replaceChildren(icon(f.errors ? 'error' : 'warn'), h('span', null, String(f.errors || f.warnings)));
     }
@@ -3491,7 +3499,7 @@
       ],
       onOpen: (p) => switchProject(p.id),
     }), ...(SKIPPED.length ? [skippedPanel()] : []));
-    w.setStatus([`${PROJECTS.length} project(s) in this viewer`, ...(SKIPPED.length ? [notOpened()] : []), S ? `Current: ${S.project.name}` : 'No project open']);
+    w.setStatus([`${counted(PROJECTS.length, 'project')} in this viewer`, ...(SKIPPED.length ? [notOpened()] : []), S ? `Current: ${S.project.name}` : 'No project open']);
   }
   const notOpened = () => `${SKIPPED.length} project${SKIPPED.length === 1 ? '' : 's'} could not be opened`;
   // What a launch skipped, and why: without this the project just seems to have vanished.

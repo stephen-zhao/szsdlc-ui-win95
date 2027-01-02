@@ -54,7 +54,7 @@ const { chromium } = require('playwright');
   });
   await step('flat types get no filter', async () => {
     await page.locator(`${W} .tree .node:visible`, { hasText: 'Epics' }).first().click();
-    await page.waitForSelector(`${W} .viewbar:has-text("1 item(s)")`);
+    await page.waitForSelector(`${W} .viewbar:has-text("1 item")`);
     same(await page.getByLabel('Phase', { exact: true }).count(), 0);
   });
   await step('the strip has a box per step', async () => {
