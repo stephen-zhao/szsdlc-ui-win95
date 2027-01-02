@@ -103,6 +103,17 @@ def test_smoke_in_a_real_browser(project, asset_root):
         server.server_close()
 
 
+def test_every_icon_can_be_seen_in_the_dark_scheme_in_a_real_browser():
+    """Dark marks on a dark window were lost (WI-0098). The light scheme keeps each icon's own colors."""
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    script = Path(__file__).with_name("smoke_icons.js")
+    result = subprocess.run(["node", str(script), str(STATIC)], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 def test_editing_in_a_real_browser(remote):  # noqa: F811
     """Status, a gate, tags, a field, Send changes and a stale write, against a project kept in git (WI-0061)."""
