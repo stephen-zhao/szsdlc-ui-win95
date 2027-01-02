@@ -210,7 +210,7 @@
 
   // --------------------------------------------------------- window manager
   const TASKBAR = 30;  // its height, in win95.css
-  const WM = { z: 10, list: [], cascade: 0, active: null };
+  const WM = { z: 10, list: [], active: null };
   const tasks = () => document.getElementById('tasks');
 
   // A window belongs to the project that was current when it opened, unless it
@@ -228,7 +228,7 @@
     const width = Math.min(o.width || 560, vw - 8), height = Math.min(o.height || 420, vh - 8);
     let x = o.x, y = o.y;
     if (o.dialog) { x = (vw - width) / 2; y = Math.max(8, Math.min(vh / 2 - 140, vh - height)); }  // its body is filled in later
-    if (x == null) { x = 60 + (WM.cascade % 7) * 26; y = 20 + (WM.cascade % 7) * 26; WM.cascade++; }
+    if (x == null) [x, y] = cascade(vw - width, vh - height);
 
     const titleText = h('span', { class: 't' }, o.title);
     const ctrls = [];
@@ -292,6 +292,18 @@
     layOut(w);
     WM.list.push(w); w.focus();
     return w;
+  }
+  // Where a new window goes that may be at most at `maxX`, `maxY`: a step right and down
+  // from the one before, as long as all of it stays on the desktop. Then the cascade starts
+  // over, a step beside its first row. With every place taken, the one with fewest windows.
+  function cascade(maxX, maxY) {
+    const STEP = 26, x0 = Math.min(60, maxX), y0 = Math.min(20, maxY), places = [];
+    const row = (x, y) => { for (; x <= maxX && y <= maxY; x += STEP, y += STEP) places.push([x, y]); };
+    for (let x = x0; x <= maxX; x += STEP) row(x, y0);
+    for (let y = y0 + STEP; y <= maxY; y += STEP) row(x0, y);
+    const there = WM.list.filter((w) => !w.el.classList.contains('elsewhere')).map((w) => [parseFloat(w.el.style.left), parseFloat(w.el.style.top)]);
+    const taken = ([x, y]) => there.filter(([l, t]) => Math.abs(l - x) < STEP / 2 && Math.abs(t - y) < STEP / 2).length;
+    return places.reduce((best, p) => { const n = taken(p); return n < best.n ? { p, n } : best; }, { n: Infinity }).p;
   }
   // Put a window where it is wanted, or as near as keeps all of it on the desktop. Only a
   // person's drag changes `want`, so a window pushed in by a smaller browser goes back when
