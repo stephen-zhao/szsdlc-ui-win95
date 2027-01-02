@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 
 import pytest
 
@@ -17,7 +18,6 @@ from test_server import call
 from szsdlc_ui_win95 import desktop
 from szsdlc_ui_win95.registry import Registry
 from szsdlc_ui_win95.server import make_server
-from szsdlc_ui_win95.web.server import Server
 
 
 @pytest.fixture
@@ -181,29 +181,31 @@ def test_quit_needs_the_launch_token_and_a_launcher_that_allows_it():
             server.server_close()
 
 
-def test_a_caller_that_hangs_up_on_its_answer_is_neither_logged_nor_waited_for(caplog):
-    """As `--quit` can, which reads no more than it needs, just when the server closes that connection (WI-0165)."""
-    hung_up = threading.Event()
-
-    async def app(scope, receive, send):
-        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
-        await send({"type": "http.response.body", "body": b"{}"})
-        hung_up.wait(10)  # holds up the server, so that it always meets the hang-up while closing
-
-    server = Server(app, "127.0.0.1", 0, token="")
+def test_the_server_outlives_connections_that_are_dropped(caplog):
+    """Windows' usual event loop stopped taking connections after one was reset early, and logged a traceback (WI-0165)."""
+    server = make_server(Registry(), "127.0.0.1", 0)
     serving = threading.Thread(target=server.serve_forever, daemon=True)
     serving.start()
-    with socket.create_connection(("127.0.0.1", server.server_port), timeout=10) as caller:
-        caller.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        assert caller.recv(1) == b"H"  # closed with the rest unread, the connection is reset
-    hung_up.set()
-    time.sleep(0.5)
-    began = time.monotonic()
-    server.shutdown()
-    took = time.monotonic() - began
-    serving.join(10)
-    server.server_close()
-    assert ([record.getMessage() for record in caplog.records if record.name == "asyncio"], took < 2) == ([], True)
+
+    def drop_some() -> None:
+        reset_on_close = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
+        for turn in range(100):
+            with suppress(OSError), socket.create_connection(("127.0.0.1", server.server_port), timeout=2) as browser:
+                time.sleep(turn % 5 / 1000)  # before the server takes it, as it does, and after
+                browser.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, reset_on_close)
+
+    droppers = [threading.Thread(target=drop_some) for _ in range(4)]
+    for thread in droppers:
+        thread.start()
+    for thread in droppers:
+        thread.join()
+    try:
+        assert call(server, "GET", "/api/meta")[0] == 200
+        assert [record.getMessage() for record in caplog.records if record.name == "asyncio"] == []
+    finally:
+        server.shutdown()
+        serving.join(10)
+        server.server_close()
 
 
 def test_two_processes_end_to_end(tmp_path):

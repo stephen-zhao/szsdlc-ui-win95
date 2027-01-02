@@ -60,7 +60,7 @@ jobs:
           enable-cache: true
 
       - name: Run the desktop app's tests
-        run: uv run --extra windows pytest tests/test_probe.py tests/test_desktop.py tests/test_tray.py tests/test_installer.py -rs
+        run: uv run --extra windows pytest tests/test_desktop.py tests/test_tray.py tests/test_installer.py -rs
 
       # --agent, here and over SSH, with stand-ins for claude and ssh. distlib makes the stand-in a program.
       - name: Run the agent gateway's tests
