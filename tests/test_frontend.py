@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from szsdlc import migrate as sz_migrate
 
 from conftest import refuse_tag, szsdlc
 from szsdlc_ui_win95.project import ProjectError
@@ -358,6 +359,27 @@ def test_a_project_that_needs_migrating_while_it_is_open_in_a_real_browser(proje
     registry = Registry()
     registry.add(project)
     _walk("smoke_migrate.js", registry, "while-open", str(project / ".szsdlc" / "config.yml"))
+
+
+def test_somebody_else_migrates_it_first_in_a_real_browser(stuck):  # noqa: F811
+    registry = Registry()
+    registry.add(stuck)
+    _walk("smoke_migrate.js", registry, "two-tabs", str(stuck / ".szsdlc" / "config.yml"))
+
+
+def test_a_migration_that_dies_half_way_in_a_real_browser(stuck, monkeypatch):  # noqa: F811
+    real, calls = sz_migrate.finish, []
+
+    def full_disk_once(root):
+        calls.append(root)
+        if len(calls) == 1:
+            raise OSError("No space left on device")
+        return real(root)
+
+    monkeypatch.setattr(sz_migrate, "finish", full_disk_once)
+    registry = Registry()
+    registry.add(stuck)
+    _walk("smoke_migrate.js", registry, "half-way")
 
 
 def test_finishing_a_migration_cut_short_in_a_real_browser(stuck, monkeypatch):  # noqa: F811

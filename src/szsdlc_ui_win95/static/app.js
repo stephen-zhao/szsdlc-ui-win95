@@ -1394,13 +1394,14 @@
     migration_unfinished: 'A migration of this project was cut short.',
     newer_project: 'This project needs a newer viewer.',
   };
+  const THE_REST = 'Finish migrating does the rest of it, as it was decided then.';
   const sentence = (text) => String(text).charAt(0).toUpperCase() + String(text).slice(1);
   function stuckStrip() {
     const why = SNAP ? null : S.project.unwritable;
     if (!why) return null;
     const [label, act] = { needs_migrating: ['Migrate…', () => openMigration()], migration_unfinished: ['Finish migrating', finishMigration] }[why.class] || [];
     return h('section', { class: 'stuck', role: 'status', 'aria-label': 'Why this project cannot be changed' }, icon('warn'),
-      h('div', { class: 'grow' }, h('b', null, STUCK[why.class] || 'This project cannot be changed now.'), ` ${sentence(why.problem)}`,
+      h('div', { class: 'grow' }, h('b', null, STUCK[why.class] || 'This project cannot be changed now.'), ` ${why.class === 'migration_unfinished' ? THE_REST : sentence(why.problem)}`,
         !act && why.fix ? h('span', { class: 'fix' }, ` Fix: ${why.fix}`) : null,
         act && !canWrite() ? ' This viewer was started with --read-only, so it cannot do that.' : null),
       act && canWrite() ? h('button', { class: 'btn', type: 'button', onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await act(); } finally { b.disabled = false; } } }, label) : null);
@@ -1427,12 +1428,13 @@
 
   function openMigration({ pick = false, done = null } = {}) {
     const open = findWin('migrate');
-    if (open?.finished) open.close();
+    if (open && (open.finished || done)) open.close();
     const pid = S.pid, { name, format, formats, backend } = S.project;
     const w = openWindow({ key: 'migrate', title: `Migrate - ${name}`, icon: 'gear', width: 600, height: 480 });
     if (w.reused) return w;
     // One round is what szsdlc asked at once, and what was answered.
     let rounds = [], to = null, plan = null, typedWho = store.get('who') || '';
+    const before = {};  // answers given to an earlier plan
     const given = (upTo = rounds.length) => Object.assign({}, ...rounds.slice(0, upTo).map((r) => r.answers));
     const msg = h('div', { class: 'editor-msg', role: 'alert', hidden: true });
     const page = h('div', { class: 'mig-page' });
@@ -1476,22 +1478,57 @@
     async function ask() {
       let result;
       try { ({ result } = await busy('Working out what changes…', () => hub.migrate(pid, { to, answers: given() }))); } catch (err) {
-        const problem = String(err.message || err);
+        const problem = String(err.message || err), why = err.refusal?.class;
+        if (why === 'migration_unfinished' || why === 'newer_project') {
+          await readAnew();
+          showStuck(why, problem);
+          return false;
+        }
         // A refused answer comes with its question's id in front.
         const at = rounds.findIndex((r) => r.questions.some((q) => problem.startsWith(`${q.id}:`)));
+        if (at < 0 && err.status === 400 && rounds.length) {
+          // A question is gone, since the project changed after it was answered. Start over, with what was answered chosen.
+          Object.assign(before, given());
+          rounds = [];
+          if (!await ask()) return false;
+          if (rounds.length || !nothingIn(plan)) say('The project changed after you answered, so this is worked out anew.');
+          return 'anew';
+        }
         if (at >= 0) showRound(at);
-        else if (!goOn) show([h('p', null, 'szsdlc could not work out the migration.')], { label: 'Try again', onNext: ask });
+        else if (!goOn || !rounds.length) show([h('p', null, 'szsdlc could not work out the migration.')], { label: 'Try again', onBack: pick ? showFormats : null, onNext: ask });
         say(at >= 0 ? problem.slice(problem.indexOf(': ') + 2) : problem);
         return false;
       }
       if (result.questions.length) {
-        rounds.push({ questions: result.questions, answers: Object.fromEntries(result.questions.map((q) => [q.id, q.recommended ?? ''])) });
+        rounds.push({ questions: result.questions, answers: Object.fromEntries(result.questions.map((q) => [q.id, fits(q, before[q.id]) ? before[q.id] : q.recommended ?? ''])) });
         showRound(rounds.length - 1);
       } else {
         plan = result;
+        if (nothingIn(plan)) await readAnew();
         showReview();
       }
       return true;
+    }
+    const nothingIn = (p) => !p.steps.length && p.start === p.to;
+    const fits = (q, answer) => answer != null && (q.free || q.options.some((o) => o.value === answer));
+    // What szsdlc says now may differ from what the page was drawn from, the strip that opened this window too.
+    const readAnew = (message) => busy('Reading the project again…', () => reloadProject(pid, message)).catch(() => {});
+    // Cut short, here or by another process, or taken to a format this viewer does not know.
+    function showStuck(why, problem) {
+      const cut = why === 'migration_unfinished';
+      show([h('p', null, h('b', null, STUCK[why])), h('p', null, cut ? THE_REST : `${sentence(problem)} Update the viewer to go on.`)],
+      cut ? { label: 'Finish migrating', onNext: finish } : { label: 'Close', onNext: () => w.close() });
+    }
+    async function finish() {
+      let out;
+      try { out = await busy('Migrating…', () => hub.migrate(pid, { finish: true })); } catch (err) { say(String(err.message || err)); return; }
+      await settle(out, 'Migration finished');
+    }
+    async function settle(out, message) {
+      UNSENT.set(pid, out.changes);
+      await readAnew(message);
+      if (S.pid === pid) updateTray();
+      showDone(out.result);
     }
 
     function showFormats() {
@@ -1539,7 +1576,7 @@
 
     function showReview() {
       const asked = rounds.flatMap((r) => r.questions.map((q) => [q, r.answers[q.id]]));
-      const nothing = !plan.steps.length && plan.start === plan.to;
+      const nothing = nothingIn(plan);
       const who = h('input', { class: 'field', id: uid(), value: typedWho, autocomplete: 'off', oninput: (e) => { typedWho = e.target.value; } });
       const wrong = plan.errors.length;
       show([
@@ -1551,7 +1588,7 @@
         asked.length && !wrong ? h('label', { class: 'row', for: who.id }, h('span', null, 'Your name:'), who) : null,
         asked.length && !wrong ? h('p', { class: 'muted' }, 'The project’s history says who decided.') : null,
         nothing || wrong || !backend.relocated ? null : h('p', null, `${UNSENT.get(pid)?.unsent ? 'Your unsent changes are sent first, as a change of their own. ' : ''}The result is sent at once, so everyone who works on the project gets it.`),
-      ], nothing ? { onBack: null, onNext: async () => { w.close(); await reloadProject(pid, 'Nothing to migrate'); }, label: 'Close' } : {
+      ], nothing ? { onBack: null, onNext: () => w.close(), label: 'Close' } : {
         onBack: rounds.length ? () => showRound(rounds.length - 1) : pick ? showFormats : null,
         onNext: apply, label: 'Migrate', isReady: () => !wrong && (!asked.length || !!typedWho.trim()),
       });
@@ -1561,19 +1598,19 @@
       const who = typedWho.trim() || null;
       let out;
       try { out = await busy('Migrating…', () => hub.migrate(pid, { apply: true, to, answers: given(), who })); } catch (err) {
-        // Something may have arrived since the plan, and bring up a question: ask for it anew.
-        if (await ask()) say(String(err.message || err));
+        // Something may have arrived since the plan, and bring up a question or settle one. Or it
+        // stopped part way. So read the project again, and ask anew.
+        await readAnew();
+        if (await ask() === true && !nothingIn(plan)) say(String(err.message || err));
         return;
       }
       if (who) store.set('who', who);
-      UNSENT.set(pid, out.changes);
-      await busy('Reading the project again…', () => reloadProject(pid, 'Migrated'));
-      if (S.pid === pid) updateTray();
-      showDone(out.result);
+      await settle(out, 'Migrated');
     }
 
     function showDone(result) {
       w.finished = true;
+      if (!result) return show([h('p', null, 'The migration was finished already.')], { onBack: null, onNext: () => w.close(), label: 'Close' });
       const copy = h('button', { class: 'btn', type: 'button', onclick: (e) => copyText(result.message, e.currentTarget) }, 'Copy');
       show([
         h('p', null, h('b', null, result.resumed ? 'The migration is finished.' : result.applied ? `${name} is migrated.` : 'There was nothing to migrate.')),
@@ -1585,6 +1622,7 @@
       ], { onBack: null, onNext: () => w.close(), label: 'Close' });
       back.hidden = cancel.hidden = true;
       next.focus();
+      return null;
     }
 
     if (done) showDone(done); else if (pick) showFormats(); else { check(); ask(); }

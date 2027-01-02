@@ -174,6 +174,33 @@ def test_migrating_sends_what_was_unsent_and_then_the_result(remote, tmp_path): 
     assert "Decided by pat:" in last_message(remote)
 
 
+def test_a_colleague_who_migrated_first_is_noticed(remote, tmp_path, monkeypatch):  # noqa: F811
+    """Each on a computer of their own, both with the review open."""
+    def on(computer: str) -> None:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / computer))
+
+    work = tmp_path / "work"
+    subprocess.run(["git", "clone", "-q", str(remote), str(work)], check=True)
+    no_next(work)
+    subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qam", "no next"],
+                   cwd=work, check=True)
+    subprocess.run(["git", "push", "-q", "origin", "main"], cwd=work, check=True)
+    answers = {WHERE_TO: "now"}
+    on("mine")
+    mine = service_for(remote.as_uri())
+    pid = mine.projects()[0]["id"]
+    assert mine.migrate(pid, answers=answers)["result"]["steps"]
+    on("theirs")
+    theirs = service_for(remote.as_uri())
+    assert theirs.known(pid).sdlc_root != mine.known(pid).sdlc_root
+    assert theirs.migrate(pid, answers=answers, who="pat", apply=True)["result"]["applied"]
+    on("mine")
+    with pytest.raises(Invalid, match="not a question of this migration"):
+        mine.migrate(pid, answers=answers, who="sam", apply=True)
+    assert mine.info(pid)["unwritable"] is None
+    assert mine.migrate(pid)["result"]["steps"] == []
+
+
 def test_up_a_format_and_one_step_back_down(project, two_formats):
     service = service_for(project)
     info = service.info("proj")

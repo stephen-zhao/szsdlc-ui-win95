@@ -85,6 +85,69 @@ const { chromium } = require('playwright');
       must(!(await page.locator(`${W} input`).count()), 'it asks for a name without a decision');
       await press('Migrate'); await sees('is migrated'); await press('Close'); await closed();
     });
+  } else if (which === 'two-tabs') {
+    const other = await browser.newPage({ viewport: { width: 1366, height: 860 } });
+    other.on('pageerror', (e) => errors.push(e.message));
+    const toReview = async (tab) => {
+      await tab.goto(`${base}#proj--EPIC-0001`);
+      await tab.click('.stuck button:text-is("Migrate…")');
+      await tab.check(`${W} label:has-text("now") input`);
+      await tab.click(`${W} button:text-is("Next >")`);
+      await tab.fill(`${W} input.field`, 'pat');
+    };
+    await step('somebody else migrates it while the review is open', async () => {
+      await toReview(page); await toReview(other);
+      await other.click(`${W} button:text-is("Migrate")`);
+      await other.waitForSelector(`${W} .mig-page:has-text("is migrated")`);
+      await press('Migrate');
+      await sees('There is nothing to migrate');
+      must(!(await page.locator('.stuck').count()), 'the banner still asks to migrate');
+      must(!(await page.locator(`${W} button:text-is("Migrate")`).count()), 'it can still be applied');
+      await press('Close'); await closed();
+      await page.waitForSelector('.item-page .pill.pick');
+    });
+    await step('the config changes while the review is open: asked anew, with the answer that still fits', async () => {
+      const text = fs.readFileSync(config, 'utf8');
+      // No status `ready` any more, which an item has.
+      const noReady = (horizons) => `${text.replace('horizons: [now, later]', `horizons: [${horizons}]\n    requires_scheduling: {work_item: designing}`)}
+entity_types:
+  work_item:
+    workflow:
+      states:
+        ready: null
+        groomed: {to: [designing, dropped]}
+`;
+      fs.writeFileSync(config, noReady('soon, later'));
+      await page.reload();
+      await page.click('.stuck button:text-is("Migrate…")');
+      await page.check(`${W} label:has-text("later") input`);
+      await page.selectOption(`${W} select`, 'idea');
+      await press('Next >'); await sees('Your answers');
+      await page.fill(`${W} input.field`, 'pat');
+      fs.writeFileSync(config, noReady('now, later'));
+      await press('Migrate');
+      await says('changed after you answered'); await sees('has no ready');
+      must(!(await page.locator(`${W} .mig-options`).count()), 'it still asks what is settled');
+      must(await page.inputValue(`${W} select`) === 'idea', 'the answer that still fits is gone');
+      await press('Next >'); await sees('Your answers');
+      await press('Migrate'); await sees('is migrated');
+      await press('Close'); await closed();
+    });
+  } else if (which === 'half-way') {
+    await step('one that dies half-way is finished in the wizard', async () => {
+      await page.goto(`${base}#proj--EPIC-0001`);
+      await page.click('.stuck button:text-is("Migrate…")');
+      await page.check(`${W} label:has-text("now") input`);
+      await press('Next >');
+      await page.fill(`${W} input.field`, 'pat');
+      await press('Migrate');
+      await sees('was cut short');
+      await page.waitForSelector('.stuck button:text-is("Finish migrating")');
+      await press('Finish migrating');
+      await sees('The migration is finished'); await sees('Decided by pat:');
+      must(!(await page.locator('.stuck').count()), 'the banner is still there');
+      await press('Close'); await closed();
+    });
   } else if (which === 'while-open') {
     await step('a config that changes while a tag is typed: the edit is refused, and the text kept', async () => {
       await page.goto(`${base}#proj--EPIC-0001`);
@@ -98,7 +161,7 @@ const { chromium } = require('playwright');
       await page.waitForSelector('.stuck button:text-is("Migrate…")');
       await page.waitForSelector('.item-page .pill.pick', { state: 'detached' });
       must((await page.locator('.item-page').innerHTML()).includes('typed'), 'the typed text is gone');
-      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+     
     });
   } else {
     await step('one that was cut short is finished where the projects are listed', async () => {
