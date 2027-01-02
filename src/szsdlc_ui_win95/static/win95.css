@@ -231,8 +231,10 @@ a, .link { color: var(--link); text-decoration: underline; cursor: pointer; back
 .item-head { display: flex; gap: 12px; align-items: flex-start; padding: 8px 10px 10px; background: var(--win); box-shadow: var(--sunken); flex: none; }
 .item-head h2 { margin: 2px 0 6px; font: bold 18px/1.25 var(--font-ui); text-wrap: balance; overflow-wrap: anywhere; }
 .item-head h2 code { font-size: 15px; }
-.crumbs { font-size: 11px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px; }
-.crumb-t { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+.item-id { font-size: 11px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.item-parent { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.item-parent .muted { flex: none; }
+.item-parent .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .meta .chip { display: inline-flex; align-items: center; gap: 3px; border: 0; }
 button.chip { cursor: pointer; }

@@ -196,7 +196,7 @@ const { chromium } = require('playwright');
     await page.selectOption(`${dlg} .refine-parent select`, 'EPIC-0001');
     await page.click(`${dlg} button:has-text("OK")`);
     await page.waitForSelector('.refine', { state: 'detached' });
-    await page.waitForSelector(`${W} .item-page .crumbs:has-text("EPIC-0001")`);  // the new entity, under its parent
+    await page.waitForSelector(`${W} .item-page .item-parent:has-text("EPIC-0001")`);  // the new entity, under its parent
     await page.click('#tray-unsent');
     await page.waitForSelector(`.menu button[data-label="${idea.id}: refined into"], .menu button[data-label^="${idea.id}: refined into"]`);
     await page.keyboard.press('Escape');

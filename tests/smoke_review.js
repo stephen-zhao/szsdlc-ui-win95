@@ -20,7 +20,7 @@ const { chromium } = require('playwright');
   const open = async (id) => {
     await page.goto('about:blank');
     await page.goto(`${base}#phased--${id}`);
-    await page.waitForSelector(`${W} .item-page .crumbs b:has-text("${id}")`);
+    await page.waitForSelector(`${W} .item-page .item-id b:has-text("${id}")`);
   };
   const move = async (says) => {
     await page.click('.item-page .pill.pick');
