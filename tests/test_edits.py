@@ -592,7 +592,7 @@ FIRST = step("new", type="work_item", title="Never made")
     ([], "no operations"),
     ([FIRST, step("sync")], "'sync' cannot be applied"),
     ([FIRST, {"op": "tag"}], "no params"),
-    ([FIRST, step("set", ref="$1", assignments=["status=closed"], force=True)], "'force' cannot be given"),
+    ([FIRST, step("set", ref="$1", assignments=["status=done"], force=True)], "'force' cannot be given"),
     ([FIRST, step("new", type="work_item", title="T", status="done")], "'status' cannot be given"),
     ([FIRST, step("tag", ref="$2", tags=["x"])], "not an earlier operation"),
     ([FIRST, step("tag", ref="$0", tags=["x"])], "not an earlier operation"),
