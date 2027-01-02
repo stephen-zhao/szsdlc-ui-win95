@@ -291,6 +291,12 @@ const { chromium } = require('playwright');
     for (let i = 0; i < 12; i++) await open();  // more than there are places
     const many = (await places()).map((r) => r.slice(0, 2).join()), most = Math.max(...many.map((p) => many.filter((q) => q === p).length));
     if (most > Math.ceil(many.length / new Set(many).size)) throw new Error(`piled up: ${many.join(' | ')}`);
+    await fresh.setViewportSize({ width: 1280, height: 720 });
+    await fresh.reload();
+    await fresh.waitForSelector(`${W} .menubar`);
+    for (let i = (await places()).length; i < 4; i++) await open();
+    const small = await places();
+    if (new Set(small.map((r) => r.slice(0, 2).join())).size !== 4 || small.some(([l, t, r, b]) => l < 0 || t < 0 || r > 1280 || b > 690)) throw new Error(`four windows at 1280x720: ${small.join(' | ')}`);
     await fresh.close();
   });
   await step('the Start menu stays on a short screen, and scrolls', async () => {

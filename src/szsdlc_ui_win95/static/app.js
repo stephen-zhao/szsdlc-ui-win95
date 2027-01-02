@@ -300,6 +300,7 @@
     const STEP = 26, x0 = Math.min(60, maxX), y0 = Math.min(20, maxY), places = [];
     const row = (x, y) => { for (; x <= maxX && y <= maxY; x += STEP, y += STEP) places.push([x, y]); };
     for (let x = x0; x <= maxX; x += STEP) row(x, y0);
+    for (let x = x0 - STEP; x >= 0; x -= STEP) row(x, y0);  // a small screen has little room but this
     for (let y = y0 + STEP; y <= maxY; y += STEP) row(x0, y);
     const there = WM.list.filter((w) => !w.el.classList.contains('elsewhere')).map((w) => [parseFloat(w.el.style.left), parseFloat(w.el.style.top)]);
     const taken = ([x, y]) => there.filter(([l, t]) => Math.abs(l - x) < STEP / 2 && Math.abs(t - y) < STEP / 2).length;
