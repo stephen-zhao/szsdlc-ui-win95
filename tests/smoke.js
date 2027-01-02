@@ -22,6 +22,7 @@ const { chromium } = require('playwright');
     await page.click(`${W} .item-page .tab:has-text("Plan")`);
     const done = await page.textContent(`${W} .cl-summary b.big`);
     if (!/2 of 3 done/.test(done)) throw new Error(`checklist says "${done}"`);
+    await page.waitForSelector(`${W} .cl-summary label:has-text("Hide closed")`);
   });
   await step('relations graph', async () => {
     await page.click(`${W} .item-page .tab:has-text("Relations")`);
@@ -53,6 +54,35 @@ const { chromium } = require('playwright');
     if (label !== 'Hide closed') throw new Error(`toolbar toggle says "${label}"`);
     await page.click(`${W} .check-tb`);
     await page.waitForSelector(`${W} .board .card`);
+  });
+  await step('counts read as words, and a search that finds nothing says so', async () => {
+    const search = page.locator(`${W} input[type="search"]`), says = (sel, text) => page.waitForSelector(`${W} ${sel}:text-is("${text}")`);
+    const go = (name) => page.locator(`${W} .tree .node:visible`, { hasText: name }).first().click();
+    await search.fill('WI-0002');
+    await says('.viewbar .muted', '1 item');
+    await page.waitForSelector(`${W} .statusbar :text-matches("^1 item( \\\\(|$)")`);
+    await search.fill(' zzz ');  // Hide closed is on, and nothing closed matches either
+    for (const view of ['Details', 'Board', 'Graph']) {
+      await page.click(`${W} .viewbar .tbtn:has-text("${view}")`);
+      await says('.no-match p', "No items match 'zzz'.");
+    }
+    await says('.viewbar .muted', '0 items');
+    await page.waitForSelector(`${W} .statusbar :text-is("0 items")`);  // not "(1 closed hidden)": it is the search
+    await page.click(`${W} .viewbar .tbtn:has-text("Board")`);
+    await page.click(`${W} .no-match button:text-is("Clear")`);
+    await page.waitForSelector(`${W} .board .card`);
+    if (await search.inputValue() !== '') throw new Error('Clear left the search');
+    if (!await search.evaluate((e) => e === document.activeElement)) throw new Error('Clear lost the keyboard focus');
+    await go('Tags');
+    await search.fill('zzz');
+    await says('.lv .no-match p', "No tags match 'zzz'.");
+    await page.click(`${W} .no-match button`);
+  });
+  await step('the type is named with the right article', async () => {
+    for (const [id, want] of [['IDEA-0001', 'What an idea can do'], ['REQ-0001', 'What a requirement can do']]) {
+      await page.goto(`${base}#proj--${id}`);
+      await page.waitForSelector(`${W} .item-page .traits summary:text-is("${want}")`, { state: 'attached' });
+    }
   });
   await step('roadmap', async () => {
     await page.locator(`${W} .tree .node:visible`, { hasText: 'Roadmap' }).first().click();
