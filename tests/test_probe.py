@@ -1,71 +1,48 @@
-"""Temporary (WI-0165): which hang-ups make each event loop log an error on Windows. Always fails, to report."""
-import logging, socket, struct, threading, time
+"""Temporary (WI-0165): how often random hang-ups make each event loop log an error on Windows. Always fails, to report."""
+import collections, logging, random, socket, struct, sys, threading, time
 import pytest
-from szsdlc_ui_win95.web.server import Server
+from szsdlc_ui_win95.registry import Registry
+from szsdlc_ui_win95.server import make_server
+
+LINGER = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
 
 
-def reset(s):
-    import sys
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0))
-
-
-def raw(kind):
-    l = socket.create_server(("127.0.0.1", 0)); c = socket.create_connection(l.getsockname()); s, _ = l.accept()
-    if kind == "linger": reset(c); c.close()
-    if kind == "unread": s.sendall(b"x" * 10); time.sleep(.05); c.close()
-    if kind == "send-after-close":
-        c.close(); time.sleep(.05)
-        try: s.sendall(b"x")
-        except OSError as e: return f"send {e!r}"
-    if kind == "unread-send":
-        s.sendall(b"x"); time.sleep(.05); c.close(); time.sleep(.05)
-        try: s.sendall(b"x")
-        except OSError as e: kind += f" send {e!r}"
-    time.sleep(.05)
-    try: s.shutdown(socket.SHUT_RDWR); out = "ok"
-    except OSError as e: out = repr(e)
-    s.close(); l.close(); return f"{kind}: {out}"
-
-
-def scenario(loop, name, close_header, n, stop_at_once=False):
-    errors = []
+def stress(loop, style, seconds=9):
+    errors = collections.Counter()
     class H(logging.Handler):
-        def emit(self, r): errors.append(f"{r.getMessage()[:60]} {r.exc_info and r.exc_info[1]!r}")
+        def emit(self, r):
+            e = r.exc_info and r.exc_info[1]; tb = e and e.__traceback__
+            while tb and tb.tb_next: tb = tb.tb_next
+            errors[f"{r.getMessage()[:75]} | {e!r:.90} | {tb and (tb.tb_frame.f_code.co_name, tb.tb_lineno)}"] += 1
     h = H(); logging.getLogger("asyncio").addHandler(h)
-    closed = threading.Event()
-
-    async def app(scope, receive, send):
-        if name == "before-head": closed.wait(5); time.sleep(.02)
-        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2000")]})
-        await send({"type": "http.response.body", "body": b"x" * 1000, "more_body": True})
-        if name == "between": closed.wait(5); time.sleep(.02)
-        if name == "stop-in-request": server.stop()
-        await send({"type": "http.response.body", "body": b"x" * 1000})
-        if name == "after-body": closed.wait(5); time.sleep(.02)
-
-    server = Server(app, "127.0.0.1", 0, token="")
-    server._server.config.loop = loop
+    server = make_server(Registry(), "127.0.0.1", 0); server._server.config.loop = loop
     t = threading.Thread(target=server.serve_forever, daemon=True); t.start()
-    for _ in range(n):
-        closed.clear()
-        try:
-            with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as c:
-                c.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n" + (b"Connection: close\r\n" if close_header else b"") + b"\r\n")
-                if name == "linger": c.recv(9000); reset(c)
-                elif name != "before-head": c.recv(1 if name != "read-head" else 900)
-        except OSError: break
-        closed.set()
-        if name == "stop-in-request": break
-    if not stop_at_once: time.sleep(.3)
+    until = time.monotonic() + seconds; counts = [0] * 6
+    path = "/" if style != "post" else "/api/quit"
+
+    def client(i):
+        rnd = random.Random(i)
+        while time.monotonic() < until:
+            try:
+                with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as c:
+                    head = f"{'POST' if style == 'post' else 'GET'} {path} HTTP/1.1\r\nHost: localhost:{server.server_port}\r\nConnection: close\r\n"
+                    if style == "post": head += "Content-Length: 2\r\n\r\n{}"
+                    else: head += "\r\n"
+                    c.sendall(head.encode())
+                    if style == "all":
+                        while c.recv(65536): pass
+                    elif style in ("head", "post"): c.recv(rnd.choice((1, 200, 500)))
+                    elif style == "random": time.sleep(rnd.random() * .006)
+                    elif style == "linger":
+                        time.sleep(rnd.random() * .006); c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, LINGER)
+                counts[i] += 1
+            except OSError: pass
+    ts = [threading.Thread(target=client, args=(i,)) for i in range(6)]
+    [x.start() for x in ts]; [x.join() for x in ts]; time.sleep(.3)
     began = time.monotonic(); server.shutdown(); took = time.monotonic() - began; t.join(10); server.server_close()
     logging.getLogger("asyncio").removeHandler(h)
-    return f"{loop[-22:]:<22} {name:<16} close={close_header!s:<5} now={stop_at_once!s:<5} errors={len(errors)}/{n} stop={took:.1f}s {errors[:1]}"
+    return f"STRESS {loop[-17:]:<17} {style:<7} connections={sum(counts)} errors={sum(errors.values())} stop={took:.1f}s {dict(errors)}"
 
 
 def test_probe():
-    out = [raw(k) for k in ("linger", "unread", "send-after-close", "unread-send")]
-    for loop in ("auto", "asyncio:SelectorEventLoop"):
-        for name in ("before-head", "between", "after-body", "read-head", "linger", "stop-in-request"):
-            for close in (True, False):
-                out += [scenario(loop, name, close, 30), scenario(loop, name, close, 1, True)]
-    pytest.fail("\n" + "\n".join(out))
+    pytest.fail("\n" + "\n".join(stress(loop, style) for style in ("all", "head", "post", "random", "linger") for loop in ("auto", "asyncio:SelectorEventLoop")))
