@@ -21,9 +21,11 @@ from szsdlc import backend as sz_backend
 from szsdlc import config as sz_config
 from szsdlc import errors as sz_errors
 from szsdlc import graph as sz_graph
+from szsdlc import migrate as sz_migrate
 from szsdlc import model as sz_model
 from szsdlc import roadmap as sz_roadmap
 from szsdlc.ops import assignee as sz_assignee
+from szsdlc.ops import refusal_to_data
 from szsdlc.ops import review as sz_review
 from szsdlc.ops import set_ as sz_set
 
@@ -37,6 +39,8 @@ SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv"})
 FIELD_KINDS = {"date": "date", "datetime": "date", "text": "text", "string": "string", "integer": "number",
                "number": "number", "float": "number", "boolean": "bool", "bool": "bool", "list": "list",
                "array": "list", "ref": "ref", "url": "url"}
+#: szsdlc says to update szsdlc, but the viewer brings its own.
+NEWER_FIX = "Update the viewer."
 
 
 __all__ = ["Project", "ProjectError"]
@@ -67,6 +71,23 @@ def plain(value):
     if isinstance(value, (list, tuple)):
         return [plain(v) for v in value]
     return jsonify(value)
+
+
+def formats() -> list[dict]:
+    """The formats szsdlc can migrate a project to, oldest first, each with the released szsdlc that writes it.
+
+    The newest is this szsdlc's own, and has none.
+    """
+    return [{"format": number, "szsdlc": sz_migrate.older_szsdlc(number)}
+            for number in range(1, sz_migrate.current() + 1)]
+
+
+def _unwritable(err: Exception) -> dict:
+    """Why nothing can be written: szsdlc's class for it, its words, and a fix a person can carry out here."""
+    found = refusal_to_data(err)
+    newer = isinstance(err, sz_errors.NewerProject)
+    return {"class": found["class"], "problem": found["problem"],
+            "fix": NEWER_FIX if newer else getattr(err, "fix", None) or None}
 
 
 def _now() -> str:
@@ -111,11 +132,17 @@ class Project:
         self.roots = Roots(self.sdlc_root, [path for path, exists in self.asset_roots if exists])
         self.excludes = SKIP_DIRS | set(excludes)
         self.load_error: str | None = None
+        #: Why szsdlc would refuse every write just now, as `info` reports it; None when it would not.
+        self.unwritable: dict | None = None
         self._lock = threading.RLock()
         #: This project's writes, through szsdlc's operations, and what they left unsent.
         self.edits = Edits(self)
         try:
             self._load()
+        except sz_errors.NewerProject as err:
+            raise ProjectError(err.problem, NEWER_FIX, refusal=refusal_to_data(err)) from None
+        except sz_errors.MigrationUnfinished as err:
+            raise ProjectError(err.problem, "Finish migrating it, then it opens.", refusal=refusal_to_data(err)) from None
         except sz_errors.ConfigError as err:
             raise ProjectError(str(err), " ".join(filter(None, [
                 f"{err.fix}." if err.fix else None,
@@ -126,6 +153,15 @@ class Project:
         self._stamp = self._fingerprint()
 
     # -- loading -------------------------------------------------------------
+    def _try_load(self) -> None:
+        """Load, or keep the last good model and say why: shown to the user, never raised into a request."""
+        try:
+            self._load()
+            self.load_error = None
+        except Exception as err:  # noqa: BLE001
+            self.load_error = f"{type(err).__name__}: {err}"
+            self.unwritable = _unwritable(err)
+
     def _fingerprint(self):
         count, latest = 0, 0.0
         for root, dirs, files in os.walk(self.sdlc_root):
@@ -146,24 +182,17 @@ class Project:
     def reload(self) -> None:
         """Reload now, whatever the fingerprint says: a write can land within the same mtime tick."""
         with self._lock:
-            try:
-                self._load()
-                self.load_error = None
-            except Exception as err:  # noqa: BLE001 - shown to the user, never raised into a request
-                self.load_error = f"{type(err).__name__}: {err}"
+            self._try_load()
             self._stamp = self._fingerprint()
 
     def refresh(self) -> None:
         """Reload if anything changed. A failed reload keeps the last good model and reports why."""
         stamp = self._fingerprint()
-        if stamp == self._stamp:
+        # What kept it from loading can end without a file changing, as a migration does that another process finishes.
+        if stamp == self._stamp and not self.load_error:
             return
         with self._lock:
-            try:
-                self._load()
-                self.load_error = None
-            except Exception as err:  # noqa: BLE001 - shown to the user, never raised into a request
-                self.load_error = f"{type(err).__name__}: {err}"
+            self._try_load()
             self._stamp = stamp
 
     def refresh_from_backend(self, replace: bool = False) -> dict:
@@ -195,11 +224,7 @@ class Project:
             # Background refreshes run every minute; when nothing arrived and no
             # file changed, there is nothing to load again.
             if report.incoming or stamp != self._stamp or self.load_error:
-                try:
-                    self._load()
-                    self.load_error = None
-                except Exception as err:  # noqa: BLE001 - shown to the user, never raised into a request
-                    self.load_error = f"{type(err).__name__}: {err}"
+                self._try_load()
             self._stamp = stamp
             self.update_warning = None
         if report.replaced:
@@ -230,9 +255,15 @@ class Project:
             for hz in horizons:
                 for position, item in enumerate(hz["items"], 1):
                     placement.setdefault(norm_id(item), {"roadmap": name, "horizon": hz["name"], "position": position})
+        try:
+            sz_migrate.check_writable(cfg)
+            unwritable = None
+        except sz_errors.SzsdlcError as err:
+            unwritable = _unwritable(err)
         # Publish the new model in one step, so a concurrent request sees old or new, never half.
         (self.cfg, self.store_model, self.graph, self.by_key, self.children, self.incoming,
-         self.roadmaps, self.placement) = (cfg, store, graph, by_key, children, incoming, roadmaps, placement)
+         self.roadmaps, self.placement, self.unwritable) = (cfg, store, graph, by_key, children, incoming, roadmaps,
+                                                            placement, unwritable)
         self.by_path = {self._rel(e.path): e for e in store if e.layout != "section"}
         self.schema = self._schema()
         self.store_docs = self._store_documents()
@@ -369,6 +400,9 @@ class Project:
             "unparseable": [{"path": self._rel(u.path), "error": u.error, "id": u.entity_id.text if u.entity_id else None}
                             for u in self.store_model.unparseable],
             "load_error": self.load_error,
+            # Nothing can be edited while this is set: the page is read-only, and says why.
+            "unwritable": self.unwritable,
+            "format": self.cfg.version, "formats": formats(),
         }
 
     def progress(self, e) -> dict | None:
@@ -507,7 +541,8 @@ class Project:
             for d in detail["documents"]:
                 if d.get("root") == "assets" and d.get("exists"):
                     docs.setdefault(f"assets:{d['path']}", self.doc("assets", d["path"]))
-        info = {**self.info(), "readonly": True, "sdlc_root": self.sdlc_root.name, "sdlc_store_dir": self.sdlc_store_dir.name,
+        info = {**self.info(), "readonly": True, "unwritable": None, "formats": [],
+                "sdlc_root": self.sdlc_root.name, "sdlc_store_dir": self.sdlc_store_dir.name,
                 "asset_root": self.asset_root.name if self.asset_root else None,
                 "asset_roots": [{"path": path.name, "exists": exists} for path, exists in self.asset_roots]}
         if not self.remote:  # a remote location is already fit to show; a local one is a path on this machine

@@ -175,6 +175,27 @@ only when something arrived, and never in the middle of a drag, an open menu or
 typing. It also backs off, up to 15 minutes, while it cannot reach where the
 project is kept.
 
+### Migrating a project
+
+szsdlc refuses every change to a project whose items no longer fit its config
+(a status was renamed, a roadmap lost a horizon), or that is in another format
+than szsdlc writes. The viewer still shows such a project, read-only, and a
+strip under the toolbar of its windows says why:
+
+- **Migrate…** opens the wizard. It asks what only a person can decide, one
+  round of questions at a time, then shows every step and file of the
+  migration. Nothing is written before **Migrate** is pressed there. Your name
+  goes into the project's history with your answers. For a project kept in git,
+  changes that were unsent are sent first, and the result is sent at once. For
+  a project kept in a folder here, the last page gives the text for your commit.
+- **Finish migrating** completes a migration that was cut short on this
+  computer. A project that did not open because of that has the same button in
+  My Projects and in Open project….
+- A project that a newer szsdlc has migrated says to update the viewer.
+
+**File → Change format…** takes a project to another format, such as back to
+the one an older szsdlc writes. It is there once szsdlc has more than one.
+
 ## Agentic actions (✦)
 
 Off unless you turn them on. **✦ marks every action that an agent does part
@@ -397,6 +418,12 @@ the launch token in the page, like every write. A refusal is
 `application/problem+json` with szsdlc's own refusal as data under `refusal`:
 409 for a stale write, 422 for a gate, 400 for bad input, 404 for an unknown
 item.
+
+`unwritable` in a project's info says why szsdlc would refuse every change, as
+`class`, `problem` and `fix`, or is null. `POST /api/p/<project>/migrate` is
+szsdlc's `migrate`: with `to` and `answers` it gives the plan, or the questions
+before it, and writes nothing; with `apply` and `who` it carries it out; with
+`finish` it only completes one that was cut short.
 
 `agentic` in `/api/meta` says whether agentic actions can be used, and
 `agents` names, for each one, the computer that answers. They are

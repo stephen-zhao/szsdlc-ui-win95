@@ -19,6 +19,9 @@ needs around them:
 - **a list of operations, applied in order** (`apply`), for a change a person
   reviewed as a whole.
 
+Migrating a project (WI-0162) goes through here too: it is szsdlc's `migrate`
+operation, asked first for its plan and questions, then to apply.
+
 Framework-free: no HTTP here. A refusal is raised as the `szsdlc.errors` class
 szsdlc raised.
 """
@@ -30,10 +33,12 @@ import re
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from szsdlc import backend as sz_backend
 from szsdlc import errors as sz_errors
+from szsdlc import migrate as sz_migrate
 from szsdlc import ops as sz_ops
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -283,6 +288,25 @@ class Edits:
         self.clear()
         return result
 
+    # -- migrating the project (WI-0162) -----------------------------------------
+    def plan_migration(self, to: int | None, answers: Mapping[str, str]) -> Any:
+        """`szsdlc migrate`: what it would do, or the questions to answer first. Writes nothing."""
+        with self.project.lock:
+            return sz_ops.call("migrate", {"to": to, "answers": dict(answers)}, str(self.project.sdlc_root))
+
+    def migrate(self, to: int | None, answers: Mapping[str, str], who: str | None) -> Any:
+        """`szsdlc migrate --apply`. szsdlc sends what is unsent first, and then the result."""
+        return self._share("migrate", {"apply": True, "to": to, "answers": dict(answers), "who": who})
+
+    def finish_migration(self) -> Any:
+        """Finish one that was cut short; None when there is none."""
+        with self.project.lock:
+            try:
+                return finish_migration(self.project.sdlc_root)
+            finally:
+                self._forget_sent()
+                self.project.reload()
+
     # -- what is unsent ---------------------------------------------------------
     def _record(self, ref: str, op: str, summary: str) -> None:
         stamp = _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
@@ -328,6 +352,19 @@ class Edits:
             result = sz_ops.call("validate", {"limit": limit}, str(self.project.sdlc_root))
         return {"errors": result.errors, "warnings": result.warnings, "total": result.total,
                 "rows": [row.to_dict() for row in result.rows]}
+
+
+def finish_migration(sdlc_root: Path) -> Any:
+    """Finish the migration of the project at `sdlc_root` that was cut short; None when there is none.
+
+    Asked first, because the same operation would otherwise start a new
+    migration, which nobody has seen the plan of.
+    """
+    try:
+        sz_migrate.check_finished(sdlc_root)
+    except sz_errors.MigrationUnfinished:
+        return sz_ops.call("migrate", {"apply": True}, str(sdlc_root))
+    return None
 
 
 def _check(ops: Sequence[Mapping[str, Any]]) -> None:

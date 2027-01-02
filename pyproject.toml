@@ -54,6 +54,10 @@ szsdlc-ui-win95 = "szsdlc_ui_win95.cli:main"
 Homepage = "https://github.com/stephen-zhao/szsdlc-ui-win95"
 Tracker = "https://github.com/stephen-zhao/szsdlc-szsdlc"
 
+# Until szsdlc 0.4.0 is released (WI-0163): `szsdlc.migrate` is only there.
+[tool.uv.sources]
+zhaostephen-szsdlc = { git = "https://github.com/stephen-zhao/szsdlc", branch = "migrations" }
+
 # Single source of truth for the version: src/szsdlc_ui_win95/__init__.py
 [tool.hatch.version]
 path = "src/szsdlc_ui_win95/__init__.py"

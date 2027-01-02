@@ -17,14 +17,15 @@ from .. import __version__
 from ..services import AssistService, ServiceError, ViewerService
 from .asgi import Harden
 from .map_requests import (MAX_DRAFT, assign_args, assist_apply_args, assist_reply_args, assist_start_args,
-                           body_schema, capture_args, drop_args, open_project_args, query, refine_args, refresh_args,
-                           review_claim_args, review_leave_args, review_update_args, review_verdict_args,
+                           body_schema, capture_args, drop_args, migrate_args, open_project_args, query, refine_args,
+                           refresh_args, review_claim_args, review_leave_args, review_update_args, review_verdict_args,
                            schedule_args, set_args, tag_args, unassign_args, write_guard)
 from .map_responses import Refused, problem, refusal, send, send_json
 from .wire_model import (AssignRequest, AssistApplyRequest, AssistApplyResponse, AssistReplyRequest,
                          AssistStartRequest, AssistTurnResponse, CaptureRequest, ChangesResponse, DropRequest, EditResponse,
                          FindingsResponse, ListProjectsResponse, ListSkippedProjectsResponse, MetaResponse,
-                         OpenProjectRequest, OpenProjectResponse, QuitResponse, RefineRequest, RefineResponse,
+                         MigrateRequest, MigrateResponse, OpenProjectRequest, OpenProjectResponse, QuitResponse,
+                         RefineRequest, RefineResponse,
                          RefreshRequest, RefreshResponse, ReviewClaimRequest, ReviewLeaveRequest, ReviewUpdateRequest,
                          ReviewVerdictRequest, ScheduleRequest, SendResponse, SetRequest, TagRequest, UnassignRequest)
 
@@ -139,7 +140,7 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
               openapi_extra=body_schema(OpenProjectRequest))
     def open_project(body: dict = Depends(write_body)):
         service.ensure_can_open()  # --no-open is refused before the body is looked at
-        return send_json(service.open_project(*open_project_args(body)), HTTPStatus.CREATED)
+        return send_json(service.open_project(**open_project_args(body)), HTTPStatus.CREATED)
 
     @app.post("/api/p/{pid}/refresh", response_model=RefreshResponse, openapi_extra=body_schema(RefreshRequest))
     def refresh(pid: str, body: dict = Depends(write_body)):
@@ -268,6 +269,12 @@ def create_app(service: ViewerService, assist: AssistService, *, allowed_hosts: 
     def send_changes(pid: str, body: dict = Depends(write_body)):
         service.ensure_can_edit()
         return send_json(service.send(pid))
+
+    @app.post("/api/p/{pid}/migrate", response_model=MigrateResponse, openapi_extra=body_schema(MigrateRequest))
+    def migrate(pid: str, body: dict = Depends(write_body)):
+        service.ensure_can_edit()
+        service.known(pid)
+        return send_json(service.migrate(pid, **migrate_args(body)))
 
     if on_quit is not None:
         @app.post("/api/quit", response_model=QuitResponse)

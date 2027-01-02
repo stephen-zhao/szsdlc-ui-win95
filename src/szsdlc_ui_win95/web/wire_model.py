@@ -41,6 +41,8 @@ class SkippedProject(BaseModel):
     location: str
     problem: str
     fix: str | None = None
+    #: A migration of it was cut short. Opened with `finish`, it opens.
+    unfinished: bool
 
 
 class ListSkippedProjectsResponse(RootModel[list[SkippedProject]]):
@@ -57,6 +59,8 @@ class OpenProjectRequest(BaseModel):
     asset_root: str | None = None
     #: The 0.1 name for `asset_root`, still accepted for one release.
     code_root: str | None = None
+    #: Finish a migration of it that was cut short, which keeps it from opening.
+    finish: StrictBool = False
 
 
 class OpenProjectResponse(ProjectSummary):
@@ -339,6 +343,27 @@ class SendResponse(BaseModel):
     arrived: bool
     #: Local changes were sent.
     sent: bool
+    changes: ChangesResponse
+
+
+class MigrateRequest(BaseModel):
+    """Plan a migration of the whole project, or with `apply` carry it out."""
+    model_config = ConfigDict(extra="forbid")
+    #: The format to end in, one of the project's `formats`. Null for the newest.
+    to: StrictInt | None = None
+    #: Question id to answer, for every question so far.
+    answers: dict[str, StrictStr] = {}
+    #: Who gave the answers; needed to apply any.
+    who: StrictStr | None = None
+    apply: StrictBool = False
+    #: Only finish a migration that was cut short; nothing else is looked at.
+    finish: StrictBool = False
+
+
+class MigrateResponse(BaseModel):
+    #: szsdlc's own result: the steps, the open questions, and whether it was applied.
+    #: Null when there was no migration to finish.
+    result: dict | None
     changes: ChangesResponse
 
 

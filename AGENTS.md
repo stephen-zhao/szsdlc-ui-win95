@@ -36,6 +36,10 @@ and capture rather than discuss and forget.
      refused rather than overwritten. Edits stay local until File → Send
      changes runs `sync` once, except assignments and reviews, which szsdlc
      itself sends at once. `--read-only` refuses every edit.
+   - **Migrating:** the one write that is not an edit, and szsdlc's `migrate`
+     operation does all of it (WI-0162). The wizard shows its plan, its questions
+     and its refusals, and decides nothing. While szsdlc would refuse every write
+     (`unwritable` in the project's info), the page is read-only and says why.
    - **Opening:** any location (a folder here, or a repository URL holding the
      project) goes through `locations.py`, which drives szsdlc's own backends:
      `resolve`/`from_settings`, then `ensure`, which may clone. Nothing else

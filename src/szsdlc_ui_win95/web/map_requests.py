@@ -19,7 +19,7 @@ from pydantic import BaseModel, ValidationError
 
 from .map_responses import Refused, problem
 from .wire_model import (AssignRequest, AssistApplyRequest, AssistReplyRequest, AssistStartRequest, CaptureRequest,
-                         DropRequest, OpenProjectRequest, RefineRequest, RefreshRequest, ReviewClaimRequest,
+                         DropRequest, MigrateRequest, OpenProjectRequest, RefineRequest, RefreshRequest, ReviewClaimRequest,
                          ReviewLeaveRequest, ReviewUpdateRequest, ReviewVerdictRequest, ScheduleRequest, SetRequest,
                          TagRequest, UnassignRequest)
 
@@ -71,13 +71,14 @@ def query(request: Request, key: str, default: str = "") -> str:
     return values[0] if values else default
 
 
-def open_project_args(body: dict) -> tuple[str, str | None]:
-    """An Open project body as `(location, asset_root)`.
+def open_project_args(body: dict) -> dict:
+    """An Open project body as the service's keyword arguments.
 
     `store` and `code_root` are the 0.1 names for `location` and `asset_root`.
     """
     asked = validated(OpenProjectRequest, body)
-    return asked.location or asked.store or "", asked.asset_root or asked.code_root
+    return {"location": asked.location or asked.store or "", "asset_root": asked.asset_root or asked.code_root,
+            "finish": asked.finish}
 
 
 def refresh_args(body: dict) -> bool:
@@ -156,6 +157,11 @@ def review_update_args(body: dict) -> dict:
 def review_leave_args(body: dict) -> dict:
     """A review's Leave body as the service's keyword arguments."""
     return validated(ReviewLeaveRequest, body).model_dump()
+
+
+def migrate_args(body: dict) -> dict:
+    """A Migrate body as the service's keyword arguments."""
+    return validated(MigrateRequest, body).model_dump()
 
 
 def assist_start_args(body: dict) -> dict:

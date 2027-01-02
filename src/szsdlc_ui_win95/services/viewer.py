@@ -12,7 +12,8 @@ import szsdlc
 from szsdlc import errors as sz_errors
 from szsdlc import ops as sz_ops
 
-from .. import __version__
+from .. import __version__, locations
+from ..edits import finish_migration
 from ..errors import UnsentChanges
 from ..project import Project, ProjectError
 from ..registry import Registry
@@ -60,18 +61,28 @@ class ViewerService:
             raise Forbidden("Opening projects is disabled",
                             "This viewer was started with --no-open; restart it with the project as an argument.")
 
-    def open_project(self, location: str, asset_root: str | None = None) -> dict:
-        """Open a project: a folder here, or where a backend keeps one, such as a repository URL."""
+    def open_project(self, location: str, asset_root: str | None = None, *, finish: bool = False) -> dict:
+        """Open a project: a folder here, or where a backend keeps one, such as a repository URL.
+
+        With `finish`, a migration of it that was cut short is finished first;
+        without that, such a project does not open.
+        """
         self.ensure_can_open()
+        if finish:
+            self.ensure_can_edit()
         where = location.strip()
         if not where:
             raise Invalid("No location given", "Name a folder on this computer, or a repository URL.")
         try:
+            if finish:
+                root = locations.resolve(where).root
+                _through_szsdlc(lambda: finish_migration(root), title="Cannot finish migrating")
+                asset_root = asset_root or self.registry.skipped_asset_root(where)
             pid = self.registry.add(where, Path(asset_root) if asset_root else None, persist=True)
         except ProjectError as err:
             raise Invalid("Cannot open that project", str(err),
                           fix=err.fix or "Give a folder on this computer that holds a szsdlc project, or where one "
-                              "is kept, such as https://host/org/repo.git.") from None
+                              "is kept, such as https://host/org/repo.git.", refusal=err.refusal) from None
         return self.registry.summary(pid, self.registry.get(pid))
 
     def known(self, pid: str) -> Project:
@@ -267,6 +278,26 @@ class ViewerService:
         return {"changed": list(result.changed), "arrived": result.incoming, "sent": result.outgoing,
                 "changes": project.edits.changes()}
 
+    def migrate(self, pid: str, *, to: int | None = None, answers: dict[str, str] | None = None,
+                who: str | None = None, apply: bool = False, finish: bool = False) -> dict:
+        """Migrate the project through `szsdlc migrate`, or plan that.
+
+        A plan holds the questions to answer first. Asked again with the
+        answers, it may bring up more. `finish` only finishes a migration that
+        was cut short; its result is null when somebody else already has.
+        """
+        edits = self._editable(pid).edits
+        if finish:
+            run = edits.finish_migration
+        elif apply:
+            def run():
+                return edits.migrate(to, answers or {}, who)
+        else:
+            def run():
+                return edits.plan_migration(to, answers or {})
+        result = _through_szsdlc(run, title="Cannot migrate")
+        return {"result": result.to_dict() if result else None, "changes": edits.changes()}
+
     def changes(self, pid: str) -> dict:
         """Whether the project has unsent changes, and the ones this viewer made."""
         return self.known(pid).edits.changes()
@@ -297,6 +328,7 @@ REFUSALS: dict[str, tuple[type[ServiceError], str]] = {
     "stale_precondition": (Stale, "Changed on disk"),
     "refused": (Rejected, "Not allowed"),
     "unknown_reference": (NotFound, "No such entity"),
+    "needs_migrating": (Rejected, "This project has to be migrated first"),
 }
 
 
