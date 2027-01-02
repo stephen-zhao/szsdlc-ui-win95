@@ -236,6 +236,27 @@ def test_assigning_and_reviewing_in_a_real_browser(phased):
         server.server_close()
 
 
+def test_a_link_to_what_is_not_there_says_so_in_a_real_browser(project, phased):
+    """An item, folder, tag, document or project that a link names and that is not there (WI-0125)."""
+    if not _playwright_available():
+        if os.environ.get("SZUI_REQUIRE_BROWSER"):
+            pytest.fail("SZUI_REQUIRE_BROWSER is set but node cannot require('playwright')")
+        pytest.skip("node playwright is not installed")
+    registry = Registry()
+    registry.add(project)
+    registry.add(phased)
+    server = make_server(registry, "127.0.0.1", 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        script = Path(__file__).with_name("smoke_links.js")
+        result = subprocess.run(["node", str(script), f"http://localhost:{server.server_port}/"],
+                                capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stdout + result.stderr
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 SNAPSHOT_CHECK = r"""
 const { chromium } = require('playwright');
 (async () => {
