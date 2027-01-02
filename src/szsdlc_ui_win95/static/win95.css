@@ -41,6 +41,7 @@
     --win: #1b1e20; --ink: #e4e6e7; --ink-dim: #8e979c; --ink-etch: #24282a; --title: #2b3f8f; --title-ink: #ffffff;
     --title-off: #4b5155; --title-off-ink: #9aa1a5; --sel: #3a5bbf; --sel-ink: #ffffff; --tip: #45412a;
     --link: #8db4ff; --code: #26292c; --ok: #6fcf6f; --warn: #e0c060; --bad: #ff8c8c; color-scheme: dark;
+    --ico-ink: var(--ink); --ico-blue: var(--link); --ico-green: var(--ok); --ico-red: var(--bad);
   }
 }
 :root[data-theme="dark"] {
@@ -48,6 +49,7 @@
   --win: #1b1e20; --ink: #e4e6e7; --ink-dim: #8e979c; --ink-etch: #24282a; --title: #2b3f8f; --title-ink: #ffffff;
   --title-off: #4b5155; --title-off-ink: #9aa1a5; --sel: #3a5bbf; --sel-ink: #ffffff; --tip: #45412a;
   --link: #8db4ff; --code: #26292c; --ok: #6fcf6f; --warn: #e0c060; --bad: #ff8c8c; color-scheme: dark;
+  --ico-ink: var(--ink); --ico-blue: var(--link); --ico-green: var(--ok); --ico-red: var(--bad);
 }
 
 * { box-sizing: border-box; }
@@ -182,13 +184,13 @@ a, .link { color: var(--link); text-decoration: underline; cursor: pointer; back
 /* tree view */
 .split { flex: 1; min-height: 0; display: flex; gap: 4px; }
 .tree { width: 210px; flex: none; background: var(--win); box-shadow: var(--sunken); overflow: auto; padding: 4px 2px; }
-.tree ul { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 1px dotted var(--lo); margin-left: 7px; }
+.tree ul { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 1px dotted var(--ink-dim); margin-left: 7px; }
 .tree > ul { border: 0; margin: 0; padding: 0; }
 .tree li { position: relative; }
 .tree .node { display: flex; align-items: center; gap: 3px; padding: 1px 2px; white-space: nowrap; cursor: default; border: 0; background: none; width: 100%; text-align: left; }
 .tree .node .lbl { padding: 0 2px; }
 .tree .node.sel .lbl { background: var(--sel); color: var(--sel-ink); }
-.tree .tw { width: 9px; height: 9px; flex: none; box-shadow: inset 0 0 0 1px var(--lo); background: var(--win); font: 9px/9px var(--font-mono); text-align: center; color: var(--ink); }
+.tree .tw { width: 9px; height: 9px; flex: none; box-shadow: inset 0 0 0 1px var(--ink-dim); background: var(--win); font: 9px/9px var(--font-mono); text-align: center; color: var(--ink); }
 .tree .tw.none { box-shadow: none; background: none; }
 
 /* listbox columns (roadmap) */
