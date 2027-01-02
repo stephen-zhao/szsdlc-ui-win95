@@ -2019,10 +2019,11 @@
   }
   function openItem(ref, src, opts) {
     const row = S.byKey.get(normId(ref));
-    if (!row) {
-      return messageBox({ kind: 'warn', title: 'Item not found', text: [`${ref} does not name an item in this project.`, 'A relation that points at a missing id is a dangling reference; szsdlc validate reports it with a fix.'] });
-    }
+    if (!row) return missingItem(ref, 'A relation that points at a missing id is a dangling reference; szsdlc validate reports it with a fix.');
     return go('item:' + row.id, src, opts);
+  }
+  function missingItem(ref, why) {
+    return messageBox({ kind: 'warn', title: 'Item not found', text: [`“${ref}” does not name an item in ${S.project.name}.`, why] });
   }
   const openRoadmap = (src) => go('roadmap', src);
 
@@ -3255,24 +3256,39 @@
     try { history.replaceState(null, '', '#' + S.pid + (id ? '--' + id : '')); } catch { /* sandboxed */ }
   }
   function parseHash() {
-    const hsh = decodeURIComponent(location.hash.slice(1));
+    let hsh = location.hash.slice(1);
+    try { hsh = decodeURIComponent(hsh); } catch { /* a stray %: taken as it is written */ }
     const m = /^([a-z0-9-]+?)(?:--(.+))?$/.exec(hsh);
     if (m && PROJECTS.some((p) => p.id === m[1])) return { pid: m[1], id: m[2] || null };
-    return { pid: null, id: hsh || null };  // a bare `#WI-0029` means the current project
+    // Without a project it means the current one, as in a bare `#inbox`. Any
+    // other word that could be a project's id names one that is not open.
+    if (m && (m[2] || !(normId(hsh) || FOLDERS.includes(hsh)))) return { pid: null, id: m[2] || null, gone: m[1] };
+    return { pid: null, id: hsh || null };
   }
+  const FOLDERS = ['project', 'roadmap', 'inbox', 'owner', 'docs', 'tags'];
   // What a link names after `#<project>--`: an item id, a folder node
   // (type:EPIC, tag:x, roadmap, inbox, owner, docs, tags, project) or doc:<root>:<path>.
-  function openTarget(target, src) {
-    if (!target) return false;
+  // False when that is not there, which the person has then been told.
+  async function openTarget(target) {
     const k = normId(target);
-    if (k && S.byKey.has(k)) { openItem(k, src); return true; }
+    if (k && S.byKey.has(k)) { openItem(k); return true; }
     const m = /^doc:([^:]+):(.+)$/.exec(target);
-    if (m) { openDoc(rootId(m[1]), m[2], { fallback: true }); return true; }
+    if (m) return !!(await openDoc(rootId(m[1]), m[2], { fallback: true }));
     const [kind, v] = splitNode(target);
-    const ok = (kind === 'type' && S.types.has(v)) || (kind === 'tag' && S.tags.has(v))
-      || (!v && ['project', 'roadmap', 'docs', 'tags'].includes(kind)) || (target === 'inbox' && S.schema.types.some((t) => t.flags.intake)) || (target === 'owner' && S.schema.types.some(hasOwnerStep));
-    if (ok) go(target, src);
-    return ok;
+    const here = { inbox: () => S.schema.types.some((t) => t.flags.intake), owner: () => S.schema.types.some(hasOwnerStep) };
+    if ((kind === 'type' && S.types.has(v)) || (kind === 'tag' && S.tags.has(v))
+      || (FOLDERS.includes(target) && (here[target]?.() ?? true))) { go(target); return true; }
+    const why = 'The link may be mistyped, or older than a change to the project.';
+    if (kind === 'tag') messageBox({ kind: 'warn', title: 'Tag not found', text: [`No item in ${S.project.name} has the tag “${v}”.`, why] });
+    else if (kind === 'type' || FOLDERS.includes(target)) messageBox({ kind: 'warn', title: 'Folder not found', text: [`“${v || target}” does not name a folder in ${S.project.name}.`, why] });
+    else missingItem(target, why);
+    return false;
+  }
+  // A link into a project that this viewer does not have open.
+  function projectNotOpen({ gone, id }) {
+    messageBox({ kind: 'warn', title: 'Project not open', text: [`This viewer does not have the project “${gone}” open.`,
+      `${id ? `The link names “${id}” in it. ` : ''}${SNAP ? 'This snapshot carries a fixed set of projects.' : 'Once it is open, follow the link again.'}`],
+    buttons: [{ label: 'My Projects', default: true, action: openProjects }, { label: 'Close' }] });
   }
   async function loadProject(pid) {
     if (CTX.has(pid)) return CTX.get(pid);
@@ -3572,13 +3588,20 @@
     store.set('project', pid);
     booted = true;
     if (scheduler) { scheduler.setVisible(!document.hidden); scheduler.setInterval(autoRefreshMs()); }
-    if (openTarget(want.id)) { /* opened what the link names */ }
-    else if (store.get('welcome') !== '0' && innerWidth > 640) openWelcome();
-    addEventListener('hashchange', async () => {
-      const t = parseHash();
-      if (t.pid && t.pid !== S.pid) await switchProject(t.pid, { quiet: !!t.id });
-      openTarget(t.id);
+    addEventListener('hashchange', async (e) => {
+      const t = parseHash(), from = S.pid;
+      if (t.gone) projectNotOpen(t);
+      else {
+        if (t.pid && t.pid !== S.pid && !(await switchProject(t.pid, { quiet: !!t.id }))) t.failed = true;
+        if (!t.failed && (!t.id || await openTarget(t.id))) return;
+      }
+      // Nothing opened, so the address says again what it said before. After a
+      // switch, or if something else was opened meanwhile, it is right already.
+      if (S.pid === from && location.href === e.newURL) try { history.replaceState(null, '', e.oldURL); } catch { /* sandboxed */ }
     });
+    if (want.gone) projectNotOpen(want);
+    else if (want.id) await openTarget(want.id);
+    else if (store.get('welcome') !== '0' && innerWidth > 640) openWelcome();
   }
   boot();
 })();

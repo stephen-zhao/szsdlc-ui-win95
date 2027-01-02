@@ -379,6 +379,7 @@ $f = "szsdlc-ui-win95-setup-X.Y.Z.exe"; (Get-FileHash $f).Hash -eq (Get-Content 
   Properties, and Alt+Space opens a window's own menu. Text fields and document
   text keep the browser's menu. A copied link opens what it names:
   `#<project>--WI-0029`, `#<project>--type:EPIC`, `#<project>--doc:store:<path>`.
+  If that is not there, or its project is not open, the viewer says so.
 
 ## API
 
