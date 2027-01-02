@@ -89,13 +89,13 @@ class Project:
         opened_from = None
         if asset_root is None and self.relocated and resolved.start is not None:
             # Records kept elsewhere describe the folder the viewer was pointed at.
-            opened_from = locations.asset_root_of(resolved.start)
+            opened_from = sz_backend.project_asset_root(resolved.start)
         self.update_warning = locations.bring_up_to_date(self.backend) if update else None
         #: The project sdlc root: the directory holding `.szsdlc/` and the records.
         self.sdlc_root = resolved.root
         #: The local directory the sdlc backend reads and writes; the sdlc root is
         #: inside it, and two projects can share one (a clone, two subdirectories).
-        self.sdlc_store_dir = Path(locations.sdlc_store_dir(self.backend)).resolve()
+        self.sdlc_store_dir = Path(self.backend.project_sdlc_store_dir).resolve()
         #: Every project asset root, in the order documents are looked up in: the
         #: one named, else the folder it was opened from, then every one szsdlc
         #: has recorded for this project (WI-0073), each with whether it exists.
@@ -173,7 +173,7 @@ class Project:
 
     def _refresh_from_backend(self, replace: bool) -> dict:
         try:
-            unsent = not replace and locations.has_unsent_changes(self.backend)
+            unsent = not replace and self.backend.has_unsent_changes()
         except sz_errors.SzsdlcError as err:  # the copy cannot be read just now, so nothing is replaced
             raise ProjectError(err.problem, fix=err.fix) from None
         if unsent:

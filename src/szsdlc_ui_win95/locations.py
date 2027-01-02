@@ -22,9 +22,7 @@ The viewer creates a project sdlc store dir only here, only when a person
 opens a project, and only through the backend's own `ensure`. Viewing never
 writes to a project.
 
-The words are szsdlc's glossary (WI-0066). The `_sdlc_*` helpers below read its
-new names when the installed szsdlc has them and the old ones before, so the
-viewer runs on either without deprecation warnings.
+The words are szsdlc's glossary (WI-0066).
 """
 
 from __future__ import annotations
@@ -101,14 +99,14 @@ def _folder(text: str) -> Resolved:
         # project nested inside another's asset root is its own.
         backend = sz_backend.locate(start) or sz_backend.resolve(start)
         sz_backend.ensure(backend)  # creates or clones the project sdlc store dir; nothing for workdir
-        root = sdlc_root(backend) or _find_sdlc_root(start)
+        root = backend.project_sdlc_root or sz_config.find_project_sdlc_root(start)
         if root is None or not sz_config.config_path_for(Path(root)).is_file():
             # Settings find no project here, but szsdlc may have linked this
             # asset root to one (WI-0073): an asset root with no `.szsdlc/` above it.
-            linked = store_for(start)
+            linked = sz_backend.project_sdlc_store_for(start)
             if linked is not None:
                 sz_backend.ensure(linked)
-                backend, root = linked, sdlc_root(linked)
+                backend, root = linked, linked.project_sdlc_root
     except sz_errors.SzsdlcError as err:
         raise ProjectError(err.problem, fix=err.fix) from None
     if root is None or not sz_config.config_path_for(Path(root)).is_file():
@@ -122,10 +120,10 @@ def _kept_elsewhere(text: str, backend) -> Resolved:
         sz_backend.ensure(backend)
     except sz_errors.SzsdlcError as err:
         raise ProjectError(err.problem, fix=err.fix) from None
-    root = Path(sdlc_root(backend))
+    root = Path(backend.project_sdlc_root)
     if not sz_config.config_path_for(root).is_file():
         raise ProjectError(f"{display(text)} holds no szsdlc project: there is no .szsdlc/config.yml in it "
-                           f"(its local copy is {sdlc_store_dir(backend)}).")
+                           f"(its local copy is {backend.project_sdlc_store_dir}).")
     return Resolved(backend, root.resolve(), None, text)
 
 
@@ -141,7 +139,7 @@ def bring_up_to_date(backend) -> str | None:
     if not sz_backend.relocates(backend):
         return None
     try:
-        if has_unsent_changes(backend):
+        if backend.has_unsent_changes():
             return "This copy has unsent changes, so it was not updated; it is shown as it is."
         report = backend.sync("szsdlc-ui-win95: project opened")
     except Exception as err:  # noqa: BLE001 - a failed update must not stop the project opening
@@ -158,35 +156,6 @@ def refresh(backend):
     Returns szsdlc's report.
     """
     return sz_backend.refresh(backend)
-
-
-# -- szsdlc's names, before and after its glossary (WI-0066) --------------------
-
-def sdlc_root(backend) -> Path | None:
-    """The backend's project sdlc root: where `.szsdlc/` is."""
-    return backend.project_sdlc_root if hasattr(backend, "project_sdlc_root") else getattr(backend, "root", None)
-
-
-def sdlc_store_dir(backend) -> Path:
-    """The local directory the backend reads and writes; the sdlc root is inside it."""
-    return backend.project_sdlc_store_dir if hasattr(backend, "project_sdlc_store_dir") else backend.store
-
-
-def has_unsent_changes(backend) -> bool:
-    """Whether the backend holds local changes it has not sent yet."""
-    return backend.has_unsent_changes() if hasattr(backend, "has_unsent_changes") else backend.has_local_changes()
-
-
-def store_for(path: Path):
-    """The recorded project sdlc store whose store dir contains `path`, as its backend, or None."""
-    lookup = getattr(sz_backend, "project_sdlc_store_for", None) or sz_backend.managed
-    return lookup(path)
-
-
-def asset_root_of(start: Path) -> Path:
-    """The project asset root `start` belongs to."""
-    lookup = getattr(sz_backend, "project_asset_root", None) or sz_backend.project_directory
-    return lookup(start)
 
 
 def asset_roots(sdlc_root: Path, first: Path | None = None) -> list[tuple[Path, bool]]:
@@ -208,8 +177,3 @@ def asset_roots(sdlc_root: Path, first: Path | None = None) -> list[tuple[Path, 
         if path != sdlc_root and all(path != seen for seen, _ in found):
             found.append((path, path.is_dir()))
     return found
-
-
-def _find_sdlc_root(start: Path) -> Path | None:
-    lookup = getattr(sz_config, "find_project_sdlc_root", None) or sz_config.find_project_root
-    return lookup(start)

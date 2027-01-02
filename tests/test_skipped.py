@@ -103,7 +103,7 @@ def test_szsdlcs_own_fix_is_the_one_shown(project, monkeypatch):
     registry = Registry()
     service = ViewerService(registry)
     pid = registry.add(project)
-    monkeypatch.setattr(locations, "has_unsent_changes", refuse)
+    monkeypatch.setattr(registry.projects[pid].backend, "has_unsent_changes", refuse)
     with pytest.raises(Invalid) as refused:
         service.refresh(pid)
     assert (refused.value.detail, refused.value.fix) == ("git is not installed.", "install git")
